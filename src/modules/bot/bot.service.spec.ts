@@ -2199,7 +2199,13 @@ describe('entrega de recados', () => {
 
 describe('BotService — entrega de canciones', () => {
   let service: BotService;
-  let chat: { chat: jest.Mock; songDeliveryLine: jest.Mock; rememberSongSent: jest.Mock; musicFailureLine: jest.Mock };
+  let chat: {
+    chat: jest.Mock;
+    songDeliveryLine: jest.Mock;
+    rememberSongSent: jest.Mock;
+    musicFailureLine: jest.Mock;
+    musicSearchingLine: jest.Mock;
+  };
   let music: { processMusic: jest.Mock; processVideo: jest.Mock; getQueueStatus: jest.Mock };
   let socket: {
     onMessage: jest.Mock;
@@ -2226,6 +2232,7 @@ describe('BotService — entrega de canciones', () => {
       songDeliveryLine: jest.fn().mockResolvedValue('¡Ahí va! 🎧'),
       rememberSongSent: jest.fn().mockResolvedValue(undefined),
       musicFailureLine: jest.fn().mockResolvedValue('Uy, no la encontré 😕 probá con el artista.'),
+      musicSearchingLine: jest.fn().mockResolvedValue('Dame un toque que la busco 🔎'),
     };
     music = {
       processMusic: jest.fn().mockResolvedValue({ text: 'TEXTO FIJO', track, media }),
@@ -2289,7 +2296,6 @@ describe('BotService — entrega de canciones', () => {
       artist: 'Yorushika',
       query: 'yorushika',
     });
-    expect(socket.deleteMessage).toHaveBeenCalledWith('buscando-id');
     expect(socket.sendMessage).toHaveBeenLastCalledWith(
       expect.stringContaining(`🎵 <@Nico> ¡Ahí va! 🎧 ${media}`),
     );
@@ -2336,9 +2342,8 @@ describe('BotService — entrega de canciones', () => {
       // Sin el emoji del texto fijo: el modelo pone el suyo.
       problem: 'No encontré nada para "yorushika". Probá con otro nombre o agregá el artista.',
     });
-    expect(socket.deleteMessage).toHaveBeenCalledWith('buscando-id');
     expect(socket.sendMessage).toHaveBeenLastCalledWith(
-      expect.stringContaining('@Nico Uy, no la encontré 😕 probá con el artista.'),
+      expect.stringContaining('<@Nico> Uy, no la encontré 😕 probá con el artista.'),
     );
   });
 
@@ -2351,6 +2356,72 @@ describe('BotService — entrega de canciones', () => {
     expect(socket.sendMessage).toHaveBeenLastCalledWith(
       expect.stringContaining('🔎 No encontré nada para "yorushika"'),
     );
+  });
+
+  describe('aviso de "buscando…"', () => {
+    /** Pedido que no termina hasta que el test lo resuelve. */
+    const enEspera = () => {
+      let resolve: (v: unknown) => void = () => {};
+      music.processMusic.mockReturnValue(new Promise((r) => (resolve = r)));
+      return (v: unknown) => resolve(v);
+    };
+    const correr = async () => {
+      for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+    };
+
+    it('lo redacta el modelo y se borra cuando llega la canción', async () => {
+      const terminar = enEspera();
+      await pedir('!music drive by train');
+
+      expect(chat.musicSearchingLine).toHaveBeenCalledWith('Aria', 'Nico', { query: 'drive by train', kind: 'song' });
+      expect(socket.sendMessageAndAwaitId).toHaveBeenCalledWith(
+        expect.stringContaining('<@Nico> Dame un toque que la busco 🔎'),
+      );
+      // La búsqueda arrancó sin esperar al aviso.
+      expect(music.processMusic).toHaveBeenCalled();
+
+      terminar({ text: 'TEXTO FIJO', track, media });
+      await correr();
+      expect(socket.deleteMessage).toHaveBeenCalledWith('buscando-id');
+    });
+
+    it('sin frase del modelo sale el texto fijo', async () => {
+      chat.musicSearchingLine.mockResolvedValue('');
+      enEspera();
+      await pedir('!music drive by train');
+
+      expect(socket.sendMessageAndAwaitId).toHaveBeenCalledWith(
+        expect.stringContaining('<@Nico> 🎵 Buscando "drive by train"… un momento.'),
+      );
+    });
+
+    it('si el modelo tarda demasiado, sale el texto fijo sin esperarlo', async () => {
+      jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+      try {
+        chat.musicSearchingLine.mockReturnValue(new Promise(() => {}));
+        enEspera();
+        await pedir('!music drive by train');
+        expect(socket.sendMessageAndAwaitId).not.toHaveBeenCalled();
+
+        jest.advanceTimersByTime(BotService.SEARCHING_LINE_TIMEOUT_MS);
+        await correr();
+        expect(socket.sendMessageAndAwaitId).toHaveBeenCalledWith(expect.stringContaining('🎵 Buscando'));
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('si la canción llega antes que el aviso, el aviso no se manda', async () => {
+      let redactar: (v: string) => void = () => {};
+      chat.musicSearchingLine.mockReturnValue(new Promise((r) => (redactar = r)));
+      await pedir('!music drive by train');
+
+      redactar('Ya la busco 🔎');
+      await correr();
+      expect(socket.sendMessageAndAwaitId).not.toHaveBeenCalled();
+      expect(socket.deleteMessage).not.toHaveBeenCalled();
+      expect(socket.sendMessage).toHaveBeenLastCalledWith(expect.stringContaining(media));
+    });
   });
 
   describe('!video', () => {

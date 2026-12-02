@@ -32,7 +32,7 @@ describe('BotCommandsService — !config', () => {
       none, none, none,
       settings,
     );
-    const send = (text: string, role = 'admin') => commands.handle(text, 'leon', role);
+    const send = (text: string, role = 'admin', author = 'leon') => commands.handle(text, author, role);
     return { config, settings, sent, send };
   };
 
@@ -74,6 +74,12 @@ describe('BotCommandsService — !config', () => {
     expect(list).toContain('• musica.hora = 2 ✏️');
     expect(list).toContain('• musica.encamino.total = 8 —');
     expect(list).not.toContain('ia.hora');
+  });
+
+  it('menciona con <@…> para que un nombre con espacios quede entero en la etiqueta', async () => {
+    const { sent, send } = build();
+    await send('!config musica', 'admin', 'Sleepy Ash');
+    expect(sent.pop()).toMatch(/^<@Sleepy Ash> ⚙️ Configuración/);
   });
 
   it('un ajuste desconocido avisa', async () => {

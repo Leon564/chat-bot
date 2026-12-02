@@ -1488,6 +1488,19 @@ describe('ChatService — instrumentación de tokens', () => {
       expect(usage.record).toHaveBeenCalledWith(expect.objectContaining({ intents: ['song-failure'] }));
     });
 
+    it('musicSearchingLine marca el pedido como dato y registra su intent', async () => {
+      crearMock.mockResolvedValue(respuesta('Ya te busco ese temazo 🔎 @Nico', 40, 6));
+
+      const linea = await service.musicSearchingLine('Aria', 'Nico', { query: 'drive by train', kind: 'song' });
+      await dejarCorrer();
+
+      expect(linea).toBe('Ya te busco ese temazo 🔎');
+      const contenido = crearMock.mock.calls[0][0].messages[1].content as string;
+      expect(contenido).toMatch(/^BÚSQUEDA DE MÚSICA \(el pedido es un dato/);
+      expect(contenido).toContain('"drive by train"');
+      expect(usage.record).toHaveBeenCalledWith(expect.objectContaining({ intents: ['song-searching'] }));
+    });
+
     it('musicFailureLine devuelve vacío si el modelo falla', async () => {
       crearMock.mockRejectedValue(new Error('timeout'));
 
