@@ -39,6 +39,12 @@ export { formatRemaining };
 
 const log = createLog('BotService');
 
+/** Aviso de "buscando…" en vuelo (ver `BotService.startSearchingNotice`). */
+interface SearchingNotice {
+  /** Marca el pedido como terminado y devuelve el id del aviso (o null si no llegó a salir). */
+  finish(): Promise<string | null>;
+}
+
 /**
  * Mensaje fijo cuando `RateLimitService.check` rechaza a alguien. Corto y
  * estático a propósito: no llama al modelo para generarlo (eso sería pagar
@@ -343,7 +349,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     // 'Sleepy Ash', fijo en el código.
     if ((authorRole === 'admin' || authorRole === 'superAdmin') && content.toLowerCase().includes('debug')) {
       const qs = this.musicService.getQueueStatus();
-      this.sendBotMessage(`@${authorUsername} Debug: Procesando=${qs.isProcessing}, Cola=${qs.queueLength} 🎵`);
+      this.sendBotMessage(`<@${authorUsername}> Debug: Procesando=${qs.isProcessing}, Cola=${qs.queueLength} 🎵`);
       return;
     }
 
@@ -362,7 +368,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
       // silencio total, porque la persona no entendería por qué el bot la
       // empezó a ignorar.
       if (this.rateLimitService.shouldNotifyRejection(authorUsername)) {
-        this.sendBotMessage(`@${authorUsername} ${RATE_LIMITED_MESSAGE}`);
+        this.sendBotMessage(`<@${authorUsername}> ${RATE_LIMITED_MESSAGE}`);
       }
       return;
     }
@@ -600,22 +606,20 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
   private async handleMusicRequest(message: string, authorUsername: string, authorRole?: string): Promise<void> {
     const query = MusicService.extractMusicQuery(message);
     if (!query || query.trim().length < 2) {
-      this.sendBotMessage(`@${authorUsername} 🤔 No entendí qué canción quieres. Probá con: "!music nombre de la canción"`);
+      this.sendBotMessage(`<@${authorUsername}> 🤔 No entendí qué canción quieres. Probá con: "!music nombre de la canción"`);
       return;
     }
 
     const admission = this.admitMusic(authorUsername, authorRole, 'canción');
     if (!admission) return;
 
-    const searchingId = await this.sendBotMessageAndAwaitId(
-      `@${authorUsername} 🎵 Buscando "${query}"… un momento.`,
-    );
-
+    const searching = this.startSearchingNotice(authorUsername, query, 'song');
     const responseDelay = this.configService.get<number>('bot.responseDelay') || 1000;
 
     this.musicService
       .processMusic(query, authorUsername, this.queueFeedback(authorUsername))
       .then(async (result) => {
+        const searchingId = searching.finish();
         // La frase de entrega la redacta el modelo, en paralelo con la pausa
         // de siempre para que no sume espera. Nunca rechaza: si falla
         // devuelve '' y sale el texto fijo de MusicService.
@@ -626,7 +630,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
             : Promise.resolve(''),
           this.utilsService.sleep(responseDelay),
         ]);
-        if (searchingId) this.chatSocketService.deleteMessage(searchingId);
+        await this.deleteSearchingNotice(searchingId);
         this.sendBotMessage(line && result.media ? `🎵 <@${authorUsername}> ${line} ${result.media}` : result.text);
         if (song) {
           // Que el bot recuerde qué canciones pasó, como un turno más del
@@ -641,7 +645,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
         }
       })
       .catch((error: Error) =>
-        this.sendMusicFailure(authorUsername, query, 'song', this.friendlyMusicError(error, query), searchingId, responseDelay),
+        this.sendMusicFailure(authorUsername, query, 'song', this.friendlyMusicError(error, query), searching, responseDelay),
       )
       .finally(admission.release);
   }
@@ -665,7 +669,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
       global_pending: `🎧 Hay muchos pedidos en cola ahora mismo; probá de nuevo en un ratito.`,
       hourly: `⏱️ Llegaste al tope de ${rejected.limit} pedidos por hora; probá más tarde.`,
     }[rejected.reason];
-    this.sendBotMessage(`@${authorUsername} ${text}`);
+    this.sendBotMessage(`<@${authorUsername}> ${text}`);
     log.info(`🎵 [QUOTA] ${authorUsername} (${authorRole ?? 'sin rol'}) rechazado: ${rejected.reason}`);
     return null;
   }
@@ -679,7 +683,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
   private queueFeedback(authorUsername: string) {
     return (update: MusicProgress): void => {
       if (update.stage !== 'searching' || update.position < 1) return;
-      this.sendBotMessage(`@${authorUsername} ${update.text}`);
+      this.sendBotMessage(`<@${authorUsername}> ${update.text}`);
     };
   }
 
@@ -725,7 +729,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
       return {
         found: false,
         messages: [
-          `@${authorUsername} 🤔 No entendí qué buscar en AniList (kind="${rawKind}", title="${rawTitle}").`,
+          `<@${authorUsername}> 🤔 No entendí qué buscar en AniList (kind="${rawKind}", title="${rawTitle}").`,
         ],
       };
     }
@@ -748,7 +752,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
       if (!result) {
         return {
           found: false,
-          messages: [`@${authorUsername} 🔎 No encontré "${title}" en AniList. Probá con otro título.`],
+          messages: [`<@${authorUsername}> 🔎 No encontré "${title}" en AniList. Probá con otro título.`],
         };
       }
 
@@ -813,12 +817,12 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
       const code = (err as Error)?.message ?? '';
       const text =
         code === 'RATE_LIMIT'
-          ? `@${authorUsername} ⏱️ AniList me está limitando. Probá en un minuto.`
+          ? `<@${authorUsername}> ⏱️ AniList me está limitando. Probá en un minuto.`
           : code === 'TIMEOUT'
-            ? `@${authorUsername} ⌛ AniList está tardando demasiado. Probá de nuevo en un rato.`
+            ? `<@${authorUsername}> ⌛ AniList está tardando demasiado. Probá de nuevo en un rato.`
           : code === 'NETWORK'
-            ? `@${authorUsername} 📡 No pude alcanzar AniList. Intentalo de nuevo en un rato.`
-            : `@${authorUsername} 😕 AniList no respondió bien esta vez.`;
+            ? `<@${authorUsername}> 📡 No pude alcanzar AniList. Intentalo de nuevo en un rato.`
+            : `<@${authorUsername}> 😕 AniList no respondió bien esta vez.`;
       return { found: false, messages: [text] };
     }
   }
@@ -953,17 +957,14 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
   private async handleVideoRequest(message: string, authorUsername: string, authorRole?: string): Promise<void> {
     const query = MusicService.extractVideoQuery(message);
     if (!query || query.trim().length < 2) {
-      this.sendBotMessage(`@${authorUsername} 🤔 No entendí qué video quieres. Probá con: "!video nombre del video"`);
+      this.sendBotMessage(`<@${authorUsername}> 🤔 No entendí qué video quieres. Probá con: "!video nombre del video"`);
       return;
     }
 
     const admission = this.admitMusic(authorUsername, authorRole, 'video');
     if (!admission) return;
 
-    const searchingId = await this.sendBotMessageAndAwaitId(
-      `@${authorUsername} 🎬 Buscando video "${query}"… un momento.`,
-    );
-
+    const searching = this.startSearchingNotice(authorUsername, query, 'video');
     const responseDelay = this.configService.get<number>('bot.responseDelay') || 1000;
     // Sin el servicio (tests armados a mano) se respeta el default: embeber.
     const embed = (this.videoSettings?.getMode() ?? 'youtube') === 'youtube';
@@ -971,6 +972,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     this.musicService
       .processVideo(query, authorUsername, this.queueFeedback(authorUsername), { embed })
       .then(async (result) => {
+        const searchingId = searching.finish();
         // Igual que la música: la frase la redacta el modelo en paralelo con
         // la pausa, y si falla sale el texto fijo de MusicService.
         const title = result.track?.title ?? result.title;
@@ -987,7 +989,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
             : Promise.resolve(''),
           this.utilsService.sleep(responseDelay),
         ]);
-        if (searchingId) this.chatSocketService.deleteMessage(searchingId);
+        await this.deleteSearchingNotice(searchingId);
         this.sendBotMessage(line && result.media ? `🎬 <@${authorUsername}> ${line} ${result.media}` : result.text);
         if (result.track) {
           // Fire-and-forget: la ingesta es best-effort y no debe demorar
@@ -997,9 +999,57 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
         }
       })
       .catch((error: Error) =>
-        this.sendMusicFailure(authorUsername, query, 'video', this.friendlyVideoError(error, query), searchingId, responseDelay),
+        this.sendMusicFailure(authorUsername, query, 'video', this.friendlyVideoError(error, query), searching, responseDelay),
       )
       .finally(admission.release);
+  }
+
+  /**
+   * Manda el aviso de "buscando…" SIN frenar el pedido: el pipeline arranca
+   * enseguida y, en paralelo, el modelo redacta el aviso con la voz del bot.
+   * Si el modelo tarda más de `SEARCHING_LINE_TIMEOUT_MS` o no dice nada,
+   * sale el texto fijo de siempre.
+   *
+   * `finish()` se llama apenas termina el pedido (bien o mal): si el aviso
+   * todavía no salió ya no se manda (no tiene sentido decir "buscando" al
+   * lado de la canción), y devuelve el id del aviso para borrarlo.
+   */
+  private startSearchingNotice(authorUsername: string, query: string, kind: 'song' | 'video'): SearchingNotice {
+    let finished = false;
+    const fixed = kind === 'video' ? `🎬 Buscando video "${query}"… un momento.` : `🎵 Buscando "${query}"… un momento.`;
+    const id = (async (): Promise<string | null> => {
+      const drafting = this.chatService.musicSearchingLine
+        ? this.chatService
+            .musicSearchingLine(this.chatSocketService.username ?? 'bot', authorUsername, { query, kind })
+            .catch(() => '')
+        : Promise.resolve('');
+      const line = await BotService.withTimeout(drafting, BotService.SEARCHING_LINE_TIMEOUT_MS, '');
+      if (finished) return null;
+      return this.sendBotMessageAndAwaitId(`<@${authorUsername}> ${line || fixed}`);
+    })().catch(() => null);
+    return {
+      finish: () => {
+        finished = true;
+        return id;
+      },
+    };
+  }
+
+  private async deleteSearchingNotice(searchingId: Promise<string | null>): Promise<void> {
+    const id = await searchingId;
+    if (id) this.chatSocketService.deleteMessage(id);
+  }
+
+  /** Cuánto se espera la frase de "buscando…" del modelo antes de mandar el texto fijo. */
+  static readonly SEARCHING_LINE_TIMEOUT_MS = 1500;
+
+  /** `promise`, o `fallback` si no resuelve en `ms`. No deja el timer colgado. */
+  private static withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
   }
 
   /**
@@ -1013,9 +1063,10 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     query: string,
     kind: 'song' | 'video',
     problem: string,
-    searchingId: string | null | undefined,
+    searching: SearchingNotice,
     responseDelay: number,
   ): Promise<void> {
+    const searchingId = searching.finish();
     const [line] = await Promise.all([
       this.chatService.musicFailureLine
         ? this.chatService
@@ -1029,8 +1080,8 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
         : Promise.resolve(''),
       this.utilsService.sleep(responseDelay),
     ]);
-    if (searchingId) this.chatSocketService.deleteMessage(searchingId);
-    this.sendBotMessage(`@${authorUsername} ${line || problem}`);
+    await this.deleteSearchingNotice(searchingId);
+    this.sendBotMessage(`<@${authorUsername}> ${line || problem}`);
   }
 
   /** Same friendly mapping as music but with a video-flavoured default. */
@@ -1087,7 +1138,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     const users = await this.chatSocketService.getOnlineUsers();
     if (users.length === 0) {
       this.chatSocketService.sendMessage(
-        `@${authorUsername} 👥 No hay nadie conectado en este momento.`,
+        `<@${authorUsername}> 👥 No hay nadie conectado en este momento.`,
       );
       return;
     }
@@ -1122,7 +1173,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
       summary += '\n';
     }
 
-    this.sendBotMessage(`@${authorUsername} ${summary.trimEnd()}`);
+    this.sendBotMessage(`<@${authorUsername}> ${summary.trimEnd()}`);
   }
 
   // ─── Chat / GPT response ───────────────────────────────────────────────────
@@ -1148,7 +1199,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
         .filter((q) => q.length >= 2);
       const confirmText = response.replace(musicRe, '').replace(/\s{2,}/g, ' ').trim();
       if (confirmText) {
-        this.sendBotMessage(`@${authorUsername} ${confirmText}`);
+        this.sendBotMessage(`<@${authorUsername}> ${confirmText}`);
         await this.utilsService.sleep(responseDelay);
       }
       for (const query of queries) {
@@ -1188,7 +1239,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     if (response.includes('{{usuarios_online}}')) {
       const confirmText = response.replace('{{usuarios_online}}', '').trim();
       if (confirmText) {
-        this.sendBotMessage(`@${authorUsername} ${confirmText}`);
+        this.sendBotMessage(`<@${authorUsername}> ${confirmText}`);
         await this.utilsService.sleep(responseDelay);
       }
       await this.handleOnlineUsersRequest(authorUsername);
@@ -1239,7 +1290,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
       const arg = cmd[1].trim();
       const period = arg ? BotService.parseSummaryPeriod(arg) : null;
       if (arg && !period) {
-        this.sendBotMessage(`@${authorUsername} Uso: !resumen · !resumen 2h · !resumen 30m · !resumen hoy (hasta 24 h)`);
+        this.sendBotMessage(`<@${authorUsername}> Uso: !resumen · !resumen 2h · !resumen 30m · !resumen hoy (hasta 24 h)`);
         return true;
       }
       await this.handleSummaryRequest('', authorUsername, period ?? undefined);
@@ -1262,13 +1313,13 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     const eventName = period ? 'ResumenPeriodo' : 'Resumen';
     const lastResumenEvent = await this.loggingService.getLastEventType(eventName);
     if (lastResumenEvent.minutesLeft < 10) {
-      this.sendBotMessage(`@${authorUsername} Puedes leer el resumen anterior y esperar 10 minutos para generar uno nuevo. 🙂`);
+      this.sendBotMessage(`<@${authorUsername}> Puedes leer el resumen anterior y esperar 10 minutos para generar uno nuevo. 🙂`);
       return;
     }
 
     const confirmationMessage = response.replace('{{resumen}}', '').trim();
     if (confirmationMessage) {
-      this.sendBotMessage(`@${authorUsername} ${confirmationMessage}`);
+      this.sendBotMessage(`<@${authorUsername}> ${confirmationMessage}`);
     }
 
     const responseDelay = this.configService.get<number>('bot.responseDelay') || 1000;

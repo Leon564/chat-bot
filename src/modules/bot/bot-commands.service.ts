@@ -190,13 +190,13 @@ export class BotCommandsService {
     if (/^!recordatorios\s*$/i.test(text)) {
       const list = await this.reminders.listPending(authorUsername).catch(() => null);
       if (list === null) {
-        this.sendBotMessage(`@${authorUsername} No pude leer tus recordatorios. Probá de nuevo en un rato.`);
+        this.sendBotMessage(`<@${authorUsername}> No pude leer tus recordatorios. Probá de nuevo en un rato.`);
       } else if (list.length === 0) {
-        this.sendBotMessage(`@${authorUsername} No tenés recordatorios pendientes.`);
+        this.sendBotMessage(`<@${authorUsername}> No tenés recordatorios pendientes.`);
       } else {
         const now = new Date();
         const lines = list.map((r, i) => `${i + 1}. ${ReminderService.describeWhen(r.dueAt, now)}: ${r.text}`);
-        this.sendBotMessage(`@${authorUsername} ⏰ Tus recordatorios:\n${lines.join('\n')}`);
+        this.sendBotMessage(`<@${authorUsername}> ⏰ Tus recordatorios:\n${lines.join('\n')}`);
       }
       return true;
     }
@@ -207,8 +207,8 @@ export class BotCommandsService {
       const removed = await this.reminders.cancel(authorUsername, n).catch(() => null);
       this.sendBotMessage(
         removed
-          ? `@${authorUsername} 🗑️ Listo, ya no te recuerdo "${removed.text}".`
-          : `@${authorUsername} No encontré ese recordatorio. Mirá los números con !recordatorios.`,
+          ? `<@${authorUsername}> 🗑️ Listo, ya no te recuerdo "${removed.text}".`
+          : `<@${authorUsername}> No encontré ese recordatorio. Mirá los números con !recordatorios.`,
       );
       return true;
     }
@@ -231,7 +231,7 @@ export class BotCommandsService {
       return true;
     }
     this.sendBotMessage(
-      `@${authorUsername} Uso: !recordar 30m sacar la ropa · !recordar a las 21:30 llamar a mamá · !recordar mañana a las 9 pagar la luz`,
+      `<@${authorUsername}> Uso: !recordar 30m sacar la ropa · !recordar a las 21:30 llamar a mamá · !recordar mañana a las 9 pagar la luz`,
     );
     return true;
   }
@@ -246,7 +246,7 @@ export class BotCommandsService {
   private async handleStatusCommand(content: string, authorUsername: string, authorRole?: string): Promise<boolean> {
     if (!/^!estado\s*$/i.test(content.trim())) return false;
     if (authorRole !== 'admin' && authorRole !== 'superAdmin') {
-      this.sendBotMessage(`@${authorUsername} ❌ Solo admins pueden ver el estado del bot.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ Solo admins pueden ver el estado del bot.`);
       return true;
     }
 
@@ -289,7 +289,7 @@ export class BotCommandsService {
     const results = await Promise.all(targets.map(([name, url]) => this.probeService(name, url)));
     lines.push(`• Servicios: ${results.map(formatProbe).join(' · ')}`);
 
-    this.sendBotMessage(`@${authorUsername} ${lines.join('\n')}`);
+    this.sendBotMessage(`<@${authorUsername}> ${lines.join('\n')}`);
     return true;
   }
 
@@ -312,8 +312,8 @@ export class BotCommandsService {
       const p = this.polls.current;
       this.sendBotMessage(
         p
-          ? `@${authorUsername} 📊 Hay una encuesta abierta de ${p.author}: ${p.question} (cierra en ${Math.max(1, Math.round((p.endsAt - Date.now()) / 60_000))} min).`
-          : `@${authorUsername} No hay ninguna encuesta abierta. Creá una con: !encuesta [10m] Pregunta | opción 1 | opción 2`,
+          ? `<@${authorUsername}> 📊 Hay una encuesta abierta de ${p.author}: ${p.question} (cierra en ${Math.max(1, Math.round((p.endsAt - Date.now()) / 60_000))} min).`
+          : `<@${authorUsername}> No hay ninguna encuesta abierta. Creá una con: !encuesta [10m] Pregunta | opción 1 | opción 2`,
       );
       return true;
     }
@@ -321,9 +321,9 @@ export class BotCommandsService {
     if (/^cerrar$/i.test(args)) {
       const p = this.polls.current;
       if (!p) {
-        this.sendBotMessage(`@${authorUsername} No hay ninguna encuesta abierta.`);
+        this.sendBotMessage(`<@${authorUsername}> No hay ninguna encuesta abierta.`);
       } else if (!staff && p.author.toLowerCase() !== authorUsername.toLowerCase()) {
-        this.sendBotMessage(`@${authorUsername} Solo ${p.author} o el staff pueden cerrarla.`);
+        this.sendBotMessage(`<@${authorUsername}> Solo ${p.author} o el staff pueden cerrarla.`);
       } else {
         const result = this.polls.close();
         if (result) this.sendBotMessage(PollService.renderResult(result));
@@ -332,21 +332,21 @@ export class BotCommandsService {
     }
 
     if (!authorRole || authorRole === 'guest') {
-      this.sendBotMessage(`@${authorUsername} Las encuestas son para usuarios registrados (se vota con reacciones).`);
+      this.sendBotMessage(`<@${authorUsername}> Las encuestas son para usuarios registrados (se vota con reacciones).`);
       return true;
     }
     if (!this.chatSocketService.reactionsEnabled) {
-      this.sendBotMessage(`@${authorUsername} Las reacciones están apagadas en el chat, así que no se puede votar.`);
+      this.sendBotMessage(`<@${authorUsername}> Las reacciones están apagadas en el chat, así que no se puede votar.`);
       return true;
     }
     if (this.polls.current) {
-      this.sendBotMessage(`@${authorUsername} Ya hay una encuesta abierta. Esperá a que cierre (o cerrala con !encuesta cerrar).`);
+      this.sendBotMessage(`<@${authorUsername}> Ya hay una encuesta abierta. Esperá a que cierre (o cerrala con !encuesta cerrar).`);
       return true;
     }
 
     const parsed = PollService.parse(args);
     if ('error' in parsed) {
-      this.sendBotMessage(`@${authorUsername} ${parsed.error}`);
+      this.sendBotMessage(`<@${authorUsername}> ${parsed.error}`);
       return true;
     }
 
@@ -354,7 +354,7 @@ export class BotCommandsService {
       PollService.render(authorUsername, parsed.question, parsed.options, parsed.durationMs),
     );
     if (!messageId) {
-      this.sendBotMessage(`@${authorUsername} No pude publicar la encuesta. Probá de nuevo en un rato.`);
+      this.sendBotMessage(`<@${authorUsername}> No pude publicar la encuesta. Probá de nuevo en un rato.`);
       return true;
     }
     // Las reacciones del bot dejan los "botones" a mano (el selector de emojis
@@ -408,7 +408,7 @@ export class BotCommandsService {
     const match = content.trim().match(/^!(?:config|ajustes)(?:\s+(\S+))?(?:\s+(.+))?$/i);
     if (!match || !this.botSettings) return false;
     if (authorRole !== 'admin' && authorRole !== 'superAdmin') {
-      this.sendBotMessage(`@${authorUsername} ❌ Solo admins pueden cambiar la configuración.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ Solo admins pueden cambiar la configuración.`);
       return true;
     }
 
@@ -419,7 +419,7 @@ export class BotCommandsService {
     if (!def || !rawValue) {
       const views = this.botSettings.list().filter((v) => !name || v.def.name.startsWith(name));
       if (!views.length) {
-        this.sendBotMessage(`@${authorUsername} No conozco el ajuste "${name}". Mirá la lista con !config.`);
+        this.sendBotMessage(`<@${authorUsername}> No conozco el ajuste "${name}". Mirá la lista con !config.`);
         return true;
       }
       await this.sendConfigList(authorUsername, views);
@@ -434,11 +434,11 @@ export class BotCommandsService {
 
     const parsed = parseSettingInput(def, rawValue);
     if (parsed.ok === false) {
-      this.sendBotMessage(`@${authorUsername} ❌ ${def.name}: ${parsed.error}.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ ${def.name}: ${parsed.error}.`);
       return true;
     }
     const note = await this.savedNote(this.botSettings.set(def.path, parsed.value, authorUsername));
-    this.sendBotMessage(`@${authorUsername} ✅ ${def.name} = ${formatSettingValue(def, parsed.value)} (${def.label}).${note}`);
+    this.sendBotMessage(`<@${authorUsername}> ✅ ${def.name} = ${formatSettingValue(def, parsed.value)} (${def.label}).${note}`);
     log.info(`⚙️ [CONFIG] ${authorUsername} → ${def.path} = ${JSON.stringify(parsed.value)}`);
     return true;
   }
@@ -448,7 +448,7 @@ export class BotCommandsService {
     const saved = await this.botSettings.reset(path);
     const value = formatSettingValue(def, this.botSettings.get(path));
     this.sendBotMessage(
-      `@${authorUsername} ↩️ ${def.name} vuelve al valor del .env: ${value}.` +
+      `<@${authorUsername}> ↩️ ${def.name} vuelve al valor del .env: ${value}.` +
         (saved ? '' : ' ⚠️ No pude borrarlo de la base: al reiniciar vuelve el valor guardado.'),
     );
     log.info(`⚙️ [CONFIG] ${authorUsername} → ${path} reset`);
@@ -470,10 +470,10 @@ export class BotCommandsService {
     }
     lines.push('', 'Cambiar: !config <ajuste> <valor> · volver al .env: !config <ajuste> reset');
 
-    const parts = this.splitForChat(lines.join('\n'), `@${authorUsername} `.length);
+    const parts = this.splitForChat(lines.join('\n'), `<@${authorUsername}> `.length);
     const responseDelay = this.configService.get<number>('bot.responseDelay') || 1000;
     for (let i = 0; i < parts.length; i++) {
-      this.sendBotMessage(i === 0 ? `@${authorUsername} ${parts[i]}` : parts[i]);
+      this.sendBotMessage(i === 0 ? `<@${authorUsername}> ${parts[i]}` : parts[i]);
       if (i < parts.length - 1) await this.utilsService.sleep(responseDelay);
     }
   }
@@ -497,13 +497,13 @@ export class BotCommandsService {
     const sub = (match[1] ?? 'status').toLowerCase();
 
     if (authorRole !== 'admin' && authorRole !== 'superAdmin') {
-      this.sendBotMessage(`@${authorUsername} ❌ Solo admins pueden cambiar la personalidad.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ Solo admins pueden cambiar la personalidad.`);
       return true;
     }
 
     if (sub === 'default' || sub === 'unfiltered') {
       const note = await this.savedNote(this.chatService.setPersonalityOverride(sub, authorUsername));
-      this.sendBotMessage(`@${authorUsername} ✅ Personalidad cambiada a "${sub}".${note}`);
+      this.sendBotMessage(`<@${authorUsername}> ✅ Personalidad cambiada a "${sub}".${note}`);
       log.info(`🎭 [PERSONALITY] ${authorUsername} → ${sub}`);
       return true;
     }
@@ -512,7 +512,7 @@ export class BotCommandsService {
       await this.chatService.setPersonalityOverride(null);
       const info = this.chatService.getPersonalityInfo();
       this.sendBotMessage(
-        `@${authorUsername} ↩️ Personalidad reseteada al valor del .env: "${info.current}".`,
+        `<@${authorUsername}> ↩️ Personalidad reseteada al valor del .env: "${info.current}".`,
       );
       log.info(`🎭 [PERSONALITY] ${authorUsername} → reset (.env: ${info.current})`);
       return true;
@@ -521,12 +521,12 @@ export class BotCommandsService {
     if (sub === 'status') {
       const info = this.chatService.getPersonalityInfo();
       const note = info.source === 'override' ? ' (guardado)' : ' (del .env)';
-      this.sendBotMessage(`@${authorUsername} 🎭 Personalidad actual: "${info.current}"${note}.`);
+      this.sendBotMessage(`<@${authorUsername}> 🎭 Personalidad actual: "${info.current}"${note}.`);
       return true;
     }
 
     this.sendBotMessage(
-      `@${authorUsername} Uso: !personality default | unfiltered | reset | status`,
+      `<@${authorUsername}> Uso: !personality default | unfiltered | reset | status`,
     );
     return true;
   }
@@ -545,7 +545,7 @@ export class BotCommandsService {
     const match = content.trim().match(/^!memoria(?:\s+(\w+))?\s*$/i);
     if (!match || !this.memorySettings) return false;
     if (authorRole !== 'admin' && authorRole !== 'superAdmin') {
-      this.sendBotMessage(`@${authorUsername} ❌ Solo admins pueden cambiar la memoria.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ Solo admins pueden cambiar la memoria.`);
       return true;
     }
     const sub = (match[1] ?? 'status').toLowerCase();
@@ -553,13 +553,13 @@ export class BotCommandsService {
     if (sub === 'on' || sub === 'off') note = await this.savedNote(this.memorySettings.setOverride(sub === 'on', authorUsername));
     else if (sub === 'reset' || sub === 'env') await this.memorySettings.setOverride(null);
     else if (sub !== 'status') {
-      this.sendBotMessage(`@${authorUsername} Uso: !memoria on|off|reset|status`);
+      this.sendBotMessage(`<@${authorUsername}> Uso: !memoria on|off|reset|status`);
       return true;
     }
     const info = this.memorySettings.getInfo();
     const origin = info.source === 'override' ? 'guardado' : 'del .env';
     this.sendBotMessage(
-      `@${authorUsername} 🧠 Memoria a largo plazo: ${info.enabled ? 'encendida' : 'apagada'} (${origin}) · búsqueda: ${this.memorySourceLabel()}.${note}`,
+      `<@${authorUsername}> 🧠 Memoria a largo plazo: ${info.enabled ? 'encendida' : 'apagada'} (${origin}) · búsqueda: ${this.memorySourceLabel()}.${note}`,
     );
     return true;
   }
@@ -575,14 +575,14 @@ export class BotCommandsService {
     const sub = (match[1] ?? 'status').toLowerCase();
 
     if (authorRole !== 'admin' && authorRole !== 'superAdmin') {
-      this.sendBotMessage(`@${authorUsername} ❌ Solo admins pueden cambiar el contexto cruzado.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ Solo admins pueden cambiar el contexto cruzado.`);
       return true;
     }
 
     if (sub === 'on' || sub === 'off') {
       const note = await this.savedNote(this.crossContextSettings.setOverride(sub === 'on', authorUsername));
       this.sendBotMessage(
-        `@${authorUsername} ✅ Contexto cruzado ${sub === 'on' ? 'activado' : 'desactivado'}.${note}`,
+        `<@${authorUsername}> ✅ Contexto cruzado ${sub === 'on' ? 'activado' : 'desactivado'}.${note}`,
       );
       log.info(`🔗 [CROSS-CONTEXT] ${authorUsername} → ${sub}`);
       return true;
@@ -592,7 +592,7 @@ export class BotCommandsService {
       await this.crossContextSettings.setOverride(null);
       const info = this.crossContextSettings.getInfo();
       this.sendBotMessage(
-        `@${authorUsername} ↩️ Contexto cruzado reseteado al valor del .env: ${info.enabled ? 'activado' : 'desactivado'}.`,
+        `<@${authorUsername}> ↩️ Contexto cruzado reseteado al valor del .env: ${info.enabled ? 'activado' : 'desactivado'}.`,
       );
       return true;
     }
@@ -601,12 +601,12 @@ export class BotCommandsService {
       const info = this.crossContextSettings.getInfo();
       const note = info.source === 'override' ? ' (guardado)' : ' (del .env)';
       this.sendBotMessage(
-        `@${authorUsername} 🔗 Contexto cruzado: ${info.enabled ? 'activado' : 'desactivado'}${note}.`,
+        `<@${authorUsername}> 🔗 Contexto cruzado: ${info.enabled ? 'activado' : 'desactivado'}${note}.`,
       );
       return true;
     }
 
-    this.sendBotMessage(`@${authorUsername} Uso: !contextocruzado on | off | reset | status`);
+    this.sendBotMessage(`<@${authorUsername}> Uso: !contextocruzado on | off | reset | status`);
     return true;
   }
 
@@ -630,11 +630,11 @@ export class BotCommandsService {
     const match = content.trim().match(/^!proactivo(?:\s+(\S+))?(?:\s+(\S+))?\s*$/i);
     if (!match) return false;
     if (authorRole !== 'admin' && authorRole !== 'superAdmin') {
-      this.sendBotMessage(`@${authorUsername} ❌ Solo admins pueden cambiar los comentarios espontáneos.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ Solo admins pueden cambiar los comentarios espontáneos.`);
       return true;
     }
     if (!this.proactive) {
-      this.sendBotMessage(`@${authorUsername} Los comentarios espontáneos no están disponibles.`);
+      this.sendBotMessage(`<@${authorUsername}> Los comentarios espontáneos no están disponibles.`);
       return true;
     }
     const sub = (match[1] ?? 'status').toLowerCase();
@@ -644,14 +644,14 @@ export class BotCommandsService {
     if (pct && !match[2]) {
       const value = Number(pct[1].replace(',', '.'));
       if (value > 100) {
-        this.sendBotMessage(`@${authorUsername} El porcentaje va de 0 a 100.`);
+        this.sendBotMessage(`<@${authorUsername}> El porcentaje va de 0 a 100.`);
         return true;
       }
       const note = await this.savedNote(this.proactive.setChance(value / 100, authorUsername));
       this.sendBotMessage(
         (value === 0
-          ? `@${authorUsername} ✅ Comentarios espontáneos apagados (0 %).`
-          : `@${authorUsername} ✅ Comentarios espontáneos: ${value} % por mensaje.`) + note,
+          ? `<@${authorUsername}> ✅ Comentarios espontáneos apagados (0 %).`
+          : `<@${authorUsername}> ✅ Comentarios espontáneos: ${value} % por mensaje.`) + note,
       );
       return true;
     }
@@ -660,17 +660,17 @@ export class BotCommandsService {
     if (sub === 'pausa' || sub === 'cooldown') {
       const minutes = Number((match[2] ?? '').replace(',', '.'));
       if (!Number.isFinite(minutes) || minutes < 1 || minutes > 1440) {
-        this.sendBotMessage(`@${authorUsername} Uso: !proactivo pausa <minutos> (de 1 a 1440).`);
+        this.sendBotMessage(`<@${authorUsername}> Uso: !proactivo pausa <minutos> (de 1 a 1440).`);
         return true;
       }
       const note = await this.savedNote(this.proactive.setCooldownMinutes(minutes, authorUsername));
-      this.sendBotMessage(`@${authorUsername} ✅ Como mucho un comentario espontáneo cada ${minutes} min.${note}`);
+      this.sendBotMessage(`<@${authorUsername}> ✅ Como mucho un comentario espontáneo cada ${minutes} min.${note}`);
       return true;
     }
 
     if (sub === 'on' || sub === 'off') {
       const note = await this.savedNote(this.proactive.setOverride(sub === 'on', authorUsername));
-      this.sendBotMessage(`@${authorUsername} ✅ Comentarios espontáneos ${sub === 'on' ? 'activados' : 'desactivados'}.${note}`);
+      this.sendBotMessage(`<@${authorUsername}> ✅ Comentarios espontáneos ${sub === 'on' ? 'activados' : 'desactivados'}.${note}`);
       return true;
     }
     if (sub === 'reset' || sub === 'env') await this.proactive.setOverride(null);
@@ -678,12 +678,12 @@ export class BotCommandsService {
       const info = this.proactive.getInfo();
       const note = info.source === 'override' ? ' (guardado)' : ' (del .env)';
       this.sendBotMessage(
-        `@${authorUsername} 🗣️ Comentarios espontáneos: ${info.enabled ? 'activados' : 'desactivados'}${note}. ` +
+        `<@${authorUsername}> 🗣️ Comentarios espontáneos: ${info.enabled ? 'activados' : 'desactivados'}${note}. ` +
           `Probabilidad ${Math.round(info.chance * 100)} % por mensaje, como mucho uno cada ${info.cooldownMinutes} min.`,
       );
       return true;
     }
-    this.sendBotMessage(`@${authorUsername} Uso: !proactivo on | off | <porcentaje>% | pausa <minutos> | reset | status`);
+    this.sendBotMessage(`<@${authorUsername}> Uso: !proactivo on | off | <porcentaje>% | pausa <minutos> | reset | status`);
     return true;
   }
 
@@ -698,14 +698,14 @@ export class BotCommandsService {
     const sub = (match[1] ?? 'status').toLowerCase();
 
     if (authorRole !== 'admin' && authorRole !== 'superAdmin') {
-      this.sendBotMessage(`@${authorUsername} ❌ Solo admins pueden cambiar el contexto compartido.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ Solo admins pueden cambiar el contexto compartido.`);
       return true;
     }
 
     if (sub === 'on' || sub === 'off') {
       const note = await this.savedNote(this.chatService.setSharedContextOverride(sub === 'on', authorUsername));
       this.sendBotMessage(
-        `@${authorUsername} ✅ Contexto compartido ${sub === 'on' ? 'activado' : 'desactivado'}.${note}`,
+        `<@${authorUsername}> ✅ Contexto compartido ${sub === 'on' ? 'activado' : 'desactivado'}.${note}`,
       );
       log.info(`👥 [SHARED-CONTEXT] ${authorUsername} → ${sub}`);
       return true;
@@ -715,7 +715,7 @@ export class BotCommandsService {
       await this.chatService.setSharedContextOverride(null);
       const info = this.chatService.getSharedContextInfo();
       this.sendBotMessage(
-        `@${authorUsername} ↩️ Contexto compartido reseteado al valor del .env: ${info.enabled ? 'activado' : 'desactivado'}.`,
+        `<@${authorUsername}> ↩️ Contexto compartido reseteado al valor del .env: ${info.enabled ? 'activado' : 'desactivado'}.`,
       );
       log.info(`👥 [SHARED-CONTEXT] ${authorUsername} → reset (.env: ${info.enabled})`);
       return true;
@@ -725,12 +725,12 @@ export class BotCommandsService {
       const info = this.chatService.getSharedContextInfo();
       const note = info.source === 'override' ? ' (guardado)' : ' (del .env)';
       this.sendBotMessage(
-        `@${authorUsername} 👥 Contexto compartido: ${info.enabled ? 'activado' : 'desactivado'}${note}.`,
+        `<@${authorUsername}> 👥 Contexto compartido: ${info.enabled ? 'activado' : 'desactivado'}${note}.`,
       );
       return true;
     }
 
-    this.sendBotMessage(`@${authorUsername} Uso: !sharedcontext on | off | reset | status`);
+    this.sendBotMessage(`<@${authorUsername}> Uso: !sharedcontext on | off | reset | status`);
     return true;
   }
 
@@ -763,11 +763,11 @@ export class BotCommandsService {
     if (!match) return false;
 
     if (authorRole !== 'admin' && authorRole !== 'superAdmin') {
-      this.sendBotMessage(`@${authorUsername} ❌ Solo admins pueden habilitar o deshabilitar los videos.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ Solo admins pueden habilitar o deshabilitar los videos.`);
       return true;
     }
     if (!this.videoSettings) {
-      this.sendBotMessage(`@${authorUsername} El interruptor de videos no está disponible.`);
+      this.sendBotMessage(`<@${authorUsername}> El interruptor de videos no está disponible.`);
       return true;
     }
 
@@ -775,7 +775,7 @@ export class BotCommandsService {
 
     if (sub === 'on' || sub === 'off') {
       const note = await this.savedNote(this.videoSettings.setOverride(sub === 'on', authorUsername));
-      this.sendBotMessage(`@${authorUsername} ✅ Comando !video ${sub === 'on' ? 'habilitado' : 'deshabilitado'}.${note}`);
+      this.sendBotMessage(`<@${authorUsername}> ✅ Comando !video ${sub === 'on' ? 'habilitado' : 'deshabilitado'}.${note}`);
       log.info(`🎬 [VIDEO] ${authorUsername} → ${sub}`);
       return true;
     }
@@ -783,7 +783,7 @@ export class BotCommandsService {
     if (sub === 'youtube' || sub === 'subir' || sub === 'upload') {
       const mode = sub === 'youtube' ? 'youtube' : 'upload';
       const note = await this.savedNote(this.videoSettings.setModeOverride(mode, authorUsername));
-      this.sendBotMessage(`@${authorUsername} ✅ Los videos ahora se ${this.describeVideoMode(mode)}.${note}`);
+      this.sendBotMessage(`<@${authorUsername}> ✅ Los videos ahora se ${this.describeVideoMode(mode)}.${note}`);
       log.info(`🎬 [VIDEO] ${authorUsername} → modo ${mode}`);
       return true;
     }
@@ -792,7 +792,7 @@ export class BotCommandsService {
       await Promise.all([this.videoSettings.setOverride(null), this.videoSettings.setModeOverride(null)]);
       const info = this.videoSettings.getInfo();
       this.sendBotMessage(
-        `@${authorUsername} ↩️ !video reseteado al valor del .env: ${info.enabled ? 'habilitado' : 'deshabilitado'}, ` +
+        `<@${authorUsername}> ↩️ !video reseteado al valor del .env: ${info.enabled ? 'habilitado' : 'deshabilitado'}, ` +
           `y los videos se ${this.describeVideoMode(info.mode)}.`,
       );
       log.info(`🎬 [VIDEO] ${authorUsername} → reset (.env: ${info.enabled}, ${info.mode})`);
@@ -803,13 +803,13 @@ export class BotCommandsService {
       const info = this.videoSettings.getInfo();
       const note = (source: 'env' | 'override') => (source === 'override' ? ' (guardado)' : ' (del .env)');
       this.sendBotMessage(
-        `@${authorUsername} 🎬 Comando !video: ${info.enabled ? 'habilitado' : 'deshabilitado'}${note(info.source)}. ` +
+        `<@${authorUsername}> 🎬 Comando !video: ${info.enabled ? 'habilitado' : 'deshabilitado'}${note(info.source)}. ` +
           `Los videos se ${this.describeVideoMode(info.mode)}${note(info.modeSource)}.`,
       );
       return true;
     }
 
-    this.sendBotMessage(`@${authorUsername} Uso: !videos on | off | youtube | subir | reset | status`);
+    this.sendBotMessage(`<@${authorUsername}> Uso: !videos on | off | youtube | subir | reset | status`);
     return true;
   }
 
@@ -843,7 +843,7 @@ export class BotCommandsService {
       'Uso: !instrucciones (ver lista) | !instruccion [30m|2h|1d] <texto> | !instruccion quitar <n> | !instrucciones reset';
 
     if (!this.roomInstructions) {
-      this.sendBotMessage(`@${authorUsername} ❌ Las instrucciones de sala no están disponibles.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ Las instrucciones de sala no están disponibles.`);
       return true;
     }
 
@@ -854,12 +854,12 @@ export class BotCommandsService {
 
     if (isList) {
       if (!isStaff) {
-        this.sendBotMessage(`@${authorUsername} ❌ Solo mods y admins pueden ver las instrucciones.`);
+        this.sendBotMessage(`<@${authorUsername}> ❌ Solo mods y admins pueden ver las instrucciones.`);
         return true;
       }
       const list = await this.roomInstructions.list();
       if (list.length === 0) {
-        this.sendBotMessage(`@${authorUsername} 📭 No hay instrucciones de sala activas.`);
+        this.sendBotMessage(`<@${authorUsername}> 📭 No hay instrucciones de sala activas.`);
         return true;
       }
       const now = Date.now();
@@ -868,24 +868,24 @@ export class BotCommandsService {
         return `${n + 1}. ${i.text} (de ${i.createdBy}${expiry})`;
       });
       const message = `📌 Instrucciones de sala (${list.length}/${MAX_ROOM_INSTRUCTIONS}):\n${lines.join('\n')}`;
-      const parts = this.splitForChat(message, `@${authorUsername} `.length);
+      const parts = this.splitForChat(message, `<@${authorUsername}> `.length);
       const responseDelay = this.configService.get<number>('bot.responseDelay') || 1000;
       for (let i = 0; i < parts.length; i++) {
-        this.sendBotMessage(i === 0 ? `@${authorUsername} ${parts[i]}` : parts[i]);
+        this.sendBotMessage(i === 0 ? `<@${authorUsername}> ${parts[i]}` : parts[i]);
         if (i < parts.length - 1) await this.utilsService.sleep(responseDelay);
       }
       return true;
     }
 
     if (!isAdmin) {
-      this.sendBotMessage(`@${authorUsername} ❌ Solo admins pueden cambiar las instrucciones de sala.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ Solo admins pueden cambiar las instrucciones de sala.`);
       return true;
     }
 
     if (isReset) {
       const count = await this.roomInstructions.clear();
       this.sendBotMessage(
-        `@${authorUsername} 🧹 ${count > 0 ? `Borré ${count} instrucción${count === 1 ? '' : 'es'} de sala.` : 'No había instrucciones de sala.'}`,
+        `<@${authorUsername}> 🧹 ${count > 0 ? `Borré ${count} instrucción${count === 1 ? '' : 'es'} de sala.` : 'No había instrucciones de sala.'}`,
       );
       log.info(`📌 [ROOM-INSTRUCTIONS] ${authorUsername} → reset (${count})`);
       return true;
@@ -896,8 +896,8 @@ export class BotCommandsService {
       const removed = await this.roomInstructions.removeAt(n);
       this.sendBotMessage(
         removed
-          ? `@${authorUsername} 🗑️ Quité la instrucción ${n}: "${removed.text}"`
-          : `@${authorUsername} ❌ No hay instrucción número ${n}. Mirá la lista con !instrucciones`,
+          ? `<@${authorUsername}> 🗑️ Quité la instrucción ${n}: "${removed.text}"`
+          : `<@${authorUsername}> ❌ No hay instrucción número ${n}. Mirá la lista con !instrucciones`,
       );
       if (removed) log.info(`📌 [ROOM-INSTRUCTIONS] ${authorUsername} → quitar #${n}`);
       return true;
@@ -905,14 +905,14 @@ export class BotCommandsService {
 
     // "quitar" sin número válido: no guardarlo como instrucción literal.
     if (/^(?:quitar|borrar|eliminar|del|rm)\b/i.test(arg)) {
-      this.sendBotMessage(`@${authorUsername} ${usage}`);
+      this.sendBotMessage(`<@${authorUsername}> ${usage}`);
       return true;
     }
 
     // `!instrucciones algo` (plural) que no es lista/reset ni quitar: mejor
     // mostrar el uso que guardar "algo" como instrucción por un typo.
     if (match[1]) {
-      this.sendBotMessage(`@${authorUsername} ${usage}`);
+      this.sendBotMessage(`<@${authorUsername}> ${usage}`);
       return true;
     }
 
@@ -920,7 +920,7 @@ export class BotCommandsService {
     const [first, ...rest] = arg.split(/\s+/);
     if (rest.length === 0 && RoomInstructionsService.parseDuration(first)) {
       // "!instruccion 2h" a secas: falta el texto, no guardar "2h".
-      this.sendBotMessage(`@${authorUsername} ${usage}`);
+      this.sendBotMessage(`<@${authorUsername}> ${usage}`);
       return true;
     }
     const ttlMs = rest.length > 0 ? RoomInstructionsService.parseDuration(first) : null;
@@ -929,7 +929,7 @@ export class BotCommandsService {
     const result = await this.roomInstructions.add(text, authorUsername, 'command', ttlMs);
     if (result.ok) {
       const lasts = ttlMs ? ` durante ${formatRemaining(ttlMs)}` : ' hasta que la quiten';
-      this.sendBotMessage(`@${authorUsername} 📌 Instrucción ${result.position} guardada. Va a aplicar a todas mis respuestas${lasts}.`);
+      this.sendBotMessage(`<@${authorUsername}> 📌 Instrucción ${result.position} guardada. Va a aplicar a todas mis respuestas${lasts}.`);
       log.info(`📌 [ROOM-INSTRUCTIONS] ${authorUsername} → agregar #${result.position}`);
     } else {
       const reason = {
@@ -938,7 +938,7 @@ export class BotCommandsService {
         full: `Ya hay ${MAX_ROOM_INSTRUCTIONS} instrucciones; quitá alguna con !instruccion quitar <n>.`,
         error: 'No pude guardarla, probá de nuevo.',
       }[result.reason];
-      this.sendBotMessage(`@${authorUsername} ❌ ${reason}`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ ${reason}`);
     }
     return true;
   }
@@ -996,10 +996,10 @@ export class BotCommandsService {
       );
     }
 
-    const parts = this.splitForChat(lines.join('\n'), `@${authorUsername} `.length);
+    const parts = this.splitForChat(lines.join('\n'), `<@${authorUsername}> `.length);
     const responseDelay = this.configService.get<number>('bot.responseDelay') || 1000;
     for (let i = 0; i < parts.length; i++) {
-      this.sendBotMessage(i === 0 ? `@${authorUsername} ${parts[i]}` : parts[i]);
+      this.sendBotMessage(i === 0 ? `<@${authorUsername}> ${parts[i]}` : parts[i]);
       if (i < parts.length - 1) await this.utilsService.sleep(responseDelay);
     }
     return true;
@@ -1026,7 +1026,7 @@ export class BotCommandsService {
       if (list) {
         const sent = await this.errandService.listSent(authorUsername);
         if (sent.length === 0) {
-          this.sendBotMessage(`@${authorUsername} 📭 No tenés recados pendientes.`);
+          this.sendBotMessage(`<@${authorUsername}> 📭 No tenés recados pendientes.`);
           return true;
         }
         const now = Date.now();
@@ -1035,10 +1035,10 @@ export class BotCommandsService {
             `${i + 1}. ${e.secret ? '🤫 ' : ''}Para ${e.forUser}: "${e.text}" (vence en ${formatRemaining(e.expiresAt.getTime() - now)})`,
         );
         const message = `📨 Tus recados pendientes:\n${lines.join('\n')}\nPara cancelar uno: !cancelarrecado <n>`;
-        const parts = this.splitForChat(message, `@${authorUsername} `.length);
+        const parts = this.splitForChat(message, `<@${authorUsername}> `.length);
         const responseDelay = this.configService.get<number>('bot.responseDelay') || 1000;
         for (let i = 0; i < parts.length; i++) {
-          this.sendBotMessage(i === 0 ? `@${authorUsername} ${parts[i]}` : parts[i]);
+          this.sendBotMessage(i === 0 ? `<@${authorUsername}> ${parts[i]}` : parts[i]);
           if (i < parts.length - 1) await this.utilsService.sleep(responseDelay);
         }
         return true;
@@ -1047,18 +1047,18 @@ export class BotCommandsService {
       if (cancel) {
         const n = Number(cancel[1]);
         if (!cancel[1] || !Number.isInteger(n)) {
-          this.sendBotMessage(`@${authorUsername} Uso: !cancelarrecado <n> (mirá los números con !misrecados)`);
+          this.sendBotMessage(`<@${authorUsername}> Uso: !cancelarrecado <n> (mirá los números con !misrecados)`);
           return true;
         }
         const result = await this.errandService.cancelSent(authorUsername, n);
         if (result.ok === true) {
-          this.sendBotMessage(`@${authorUsername} 🗑️ Cancelé el recado para ${result.errand.forUser}.`);
+          this.sendBotMessage(`<@${authorUsername}> 🗑️ Cancelé el recado para ${result.errand.forUser}.`);
         } else {
           const reason = (result as { reason: 'not_found' | 'gone' }).reason;
           this.sendBotMessage(
             reason === 'gone'
-              ? `@${authorUsername} 📬 Ese recado ya lo entregué, no se puede cancelar.`
-              : `@${authorUsername} ❌ No tenés un recado número ${n}. Mirá la lista con !misrecados`,
+              ? `<@${authorUsername}> 📬 Ese recado ya lo entregué, no se puede cancelar.`
+              : `<@${authorUsername}> ❌ No tenés un recado número ${n}. Mirá la lista con !misrecados`,
           );
         }
         return true;
@@ -1067,13 +1067,13 @@ export class BotCommandsService {
       const removed = await this.errandService.rejectIncoming(authorUsername);
       this.sendBotMessage(
         removed > 0
-          ? `@${authorUsername} 🧹 Borré ${removed} recado${removed === 1 ? '' : 's'} que había para vos, sin entregarlos.`
-          : `@${authorUsername} 📭 No había recados para vos.`,
+          ? `<@${authorUsername}> 🧹 Borré ${removed} recado${removed === 1 ? '' : 's'} que había para vos, sin entregarlos.`
+          : `<@${authorUsername}> 📭 No había recados para vos.`,
       );
       return true;
     } catch (err) {
       log.warn(`📨 [RECADOS] Falló un comando de recados de ${authorUsername}: ${(err as Error)?.message}`);
-      this.sendBotMessage(`@${authorUsername} ❌ No pude leer los recados, probá de nuevo.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ No pude leer los recados, probá de nuevo.`);
       return true;
     }
   }
@@ -1108,14 +1108,14 @@ export class BotCommandsService {
     if (!match) return false;
 
     if (authorRole !== 'admin' && authorRole !== 'superAdmin') {
-      this.sendBotMessage(`@${authorUsername} ❌ Solo admins pueden ver el consumo.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ Solo admins pueden ver el consumo.`);
       return true;
     }
 
     const key = (match[1] ?? '24h').toLowerCase();
     const window = Object.prototype.hasOwnProperty.call(USAGE_WINDOWS, key) ? USAGE_WINDOWS[key] : null;
     if (!window) {
-      this.sendBotMessage(`@${authorUsername} Uso: !uso [24h|7d|30d]`);
+      this.sendBotMessage(`<@${authorUsername}> Uso: !uso [24h|7d|30d]`);
       return true;
     }
 
@@ -1125,7 +1125,7 @@ export class BotCommandsService {
       summary = await this.usageService.summarize(since);
     } catch (err) {
       log.info(`📊 [USO] Falló el resumen de consumo: ${(err as Error)?.message}`);
-      this.sendBotMessage(`@${authorUsername} ❌ No pude leer el consumo, probá de nuevo.`);
+      this.sendBotMessage(`<@${authorUsername}> ❌ No pude leer el consumo, probá de nuevo.`);
       return true;
     }
 
@@ -1158,10 +1158,10 @@ export class BotCommandsService {
       lines.push('', `⚠️ Solo hay registros desde ${summary.oldest.toLocaleString('es-ES')} (se guardan los últimos 5000).`);
     }
 
-    const parts = this.splitForChat(lines.join('\n'), `@${authorUsername} `.length);
+    const parts = this.splitForChat(lines.join('\n'), `<@${authorUsername}> `.length);
     const responseDelay = this.configService.get<number>('bot.responseDelay') || 1000;
     for (let i = 0; i < parts.length; i++) {
-      this.sendBotMessage(i === 0 ? `@${authorUsername} ${parts[i]}` : parts[i]);
+      this.sendBotMessage(i === 0 ? `<@${authorUsername}> ${parts[i]}` : parts[i]);
       if (i < parts.length - 1) await this.utilsService.sleep(responseDelay);
     }
     return true;
@@ -1190,7 +1190,7 @@ export class BotCommandsService {
     const memories = (await this.memoryStore?.listActive(authorUsername).catch(() => [])) ?? [];
 
     if (facts.length === 0 && memories.length === 0) {
-      this.sendBotMessage(`@${authorUsername} 🤷 Todavía no tengo nada guardado sobre vos.`);
+      this.sendBotMessage(`<@${authorUsername}> 🤷 Todavía no tengo nada guardado sobre vos.`);
       return true;
     }
 
@@ -1206,13 +1206,13 @@ export class BotCommandsService {
     const graphPart = facts.length > 0 ? await this.narrateMemory(authorUsername, facts) : '';
     const message = [graphPart, memorySection].filter(Boolean).join('\n\n');
     const responseDelay = this.configService.get<number>('bot.responseDelay') || 1000;
-    const parts = this.splitForChat(message, `@${authorUsername} `.length);
+    const parts = this.splitForChat(message, `<@${authorUsername}> `.length);
 
     // Minor #7: única ruta multiparte del servicio que no respetaba
     // `responseDelay` entre mensajes — con 40 hechos son varias partes de
     // golpe. Mismo patrón que `handleChatResponse`/`handleSummaryRequest`.
     for (let i = 0; i < parts.length; i++) {
-      const text = i === 0 ? `@${authorUsername} ${parts[i]}` : parts[i];
+      const text = i === 0 ? `<@${authorUsername}> ${parts[i]}` : parts[i];
       this.sendBotMessage(text);
       if (i < parts.length - 1) await this.utilsService.sleep(responseDelay);
     }
@@ -1354,7 +1354,7 @@ export class BotCommandsService {
 
     if (!rawArg) {
       this.sendBotMessage(
-        `@${authorUsername} Uso: !olvida <término> (p. ej. "!olvida berserk") | !olvida todo`,
+        `<@${authorUsername}> Uso: !olvida <término> (p. ej. "!olvida berserk") | !olvida todo`,
       );
       return true;
     }
@@ -1366,8 +1366,8 @@ export class BotCommandsService {
       const gone = await this.memoryStore.forgetByPosition(authorUsername, n).catch(() => null);
       this.sendBotMessage(
         gone
-          ? `@${authorUsername} 🗑️ Listo, me olvidé de esto: ${gone.text}`
-          : `@${authorUsername} 🤷 No tengo un recuerdo número ${n}. Mirá la lista con !quesabes.`,
+          ? `<@${authorUsername}> 🗑️ Listo, me olvidé de esto: ${gone.text}`
+          : `<@${authorUsername}> 🤷 No tengo un recuerdo número ${n}. Mirá la lista con !quesabes.`,
       );
       return true;
     }
@@ -1386,11 +1386,11 @@ export class BotCommandsService {
       const memoryCount = (await this.memoryStore?.countActive(authorUsername).catch(() => 0)) ?? 0;
       const count = (await this.graphUserService.countForgettableAll(authorUsername)) + memoryCount;
       if (count === 0) {
-        this.sendBotMessage(`@${authorUsername} 🤷 Ya no tengo nada guardado sobre vos.`);
+        this.sendBotMessage(`<@${authorUsername}> 🤷 Ya no tengo nada guardado sobre vos.`);
         return true;
       }
       this.sendBotMessage(
-        `@${authorUsername} ⚠️ Esto borraría ${count} cosa${count !== 1 ? 's' : ''} que tengo guardadas sobre vos. Escribí "!olvida todo si" para confirmar.`,
+        `<@${authorUsername}> ⚠️ Esto borraría ${count} cosa${count !== 1 ? 's' : ''} que tengo guardadas sobre vos. Escribí "!olvida todo si" para confirmar.`,
       );
       return true;
     }
@@ -1399,25 +1399,25 @@ export class BotCommandsService {
       const memoryDeleted = (await this.memoryStore?.forgetAll(authorUsername).catch(() => 0)) ?? 0;
       const deleted = (await this.graphUserService.forgetAll(authorUsername)) + memoryDeleted;
       if (deleted === 0) {
-        this.sendBotMessage(`@${authorUsername} 🤷 Ya no tenía nada guardado sobre vos.`);
+        this.sendBotMessage(`<@${authorUsername}> 🤷 Ya no tenía nada guardado sobre vos.`);
         return true;
       }
       this.sendBotMessage(
-        `@${authorUsername} 🗑️ Listo, borré ${deleted} cosa${deleted !== 1 ? 's' : ''} que tenía guardadas sobre vos.`,
+        `<@${authorUsername}> 🗑️ Listo, borré ${deleted} cosa${deleted !== 1 ? 's' : ''} que tenía guardadas sobre vos.`,
       );
       return true;
     }
 
     if (rawArg.length < MIN_FORGET_TERM_LENGTH) {
       this.sendBotMessage(
-        `@${authorUsername} 🤔 "${rawArg}" es muy corto — necesito al menos ${MIN_FORGET_TERM_LENGTH} caracteres para no borrar a ciegas.`,
+        `<@${authorUsername}> 🤔 "${rawArg}" es muy corto — necesito al menos ${MIN_FORGET_TERM_LENGTH} caracteres para no borrar a ciegas.`,
       );
       return true;
     }
 
     const matches = await this.graphUserService.findForgettable(authorUsername, rawArg);
     if (matches.length === 0) {
-      this.sendBotMessage(`@${authorUsername} 🤷 No encontré nada guardado sobre "${rawArg}" para olvidar.`);
+      this.sendBotMessage(`<@${authorUsername}> 🤷 No encontré nada guardado sobre "${rawArg}" para olvidar.`);
       return true;
     }
 
@@ -1425,7 +1425,7 @@ export class BotCommandsService {
     const distinctLabels = Array.from(new Set(matches.map((m) => m.label)));
     const detail = distinctLabels.length > 1 ? `: ${distinctLabels.join(', ')}` : ` sobre "${distinctLabels[0]}"`;
     this.sendBotMessage(
-      `@${authorUsername} 🗑️ Borré ${deleted} cosa${deleted !== 1 ? 's' : ''}${detail}.`,
+      `<@${authorUsername}> 🗑️ Borré ${deleted} cosa${deleted !== 1 ? 's' : ''}${detail}.`,
     );
     return true;
   }
