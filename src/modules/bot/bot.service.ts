@@ -640,11 +640,9 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
           void this.graphIngestService.ingestTrack(authorUsername, query, result.track).catch(() => {});
         }
       })
-      .catch(async (error: Error) => {
-        await this.utilsService.sleep(responseDelay);
-        if (searchingId) this.chatSocketService.deleteMessage(searchingId);
-        this.sendBotMessage(`@${authorUsername} ${this.friendlyMusicError(error, query)}`);
-      })
+      .catch((error: Error) =>
+        this.sendMusicFailure(authorUsername, query, 'song', this.friendlyMusicError(error, query), searchingId, responseDelay),
+      )
       .finally(admission.release);
   }
 
@@ -973,9 +971,24 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     this.musicService
       .processVideo(query, authorUsername, this.queueFeedback(authorUsername), { embed })
       .then(async (result) => {
-        await this.utilsService.sleep(responseDelay);
+        // Igual que la música: la frase la redacta el modelo en paralelo con
+        // la pausa, y si falla sale el texto fijo de MusicService.
+        const title = result.track?.title ?? result.title;
+        const [line] = await Promise.all([
+          title && result.media && this.chatService.songDeliveryLine
+            ? this.chatService
+                .songDeliveryLine(
+                  this.chatSocketService.username ?? 'bot',
+                  authorUsername,
+                  { title, artist: result.track?.artist ?? null, query },
+                  'video',
+                )
+                .catch(() => '')
+            : Promise.resolve(''),
+          this.utilsService.sleep(responseDelay),
+        ]);
         if (searchingId) this.chatSocketService.deleteMessage(searchingId);
-        this.sendBotMessage(result.text);
+        this.sendBotMessage(line && result.media ? `🎬 <@${authorUsername}> ${line} ${result.media}` : result.text);
         if (result.track) {
           // Fire-and-forget: la ingesta es best-effort y no debe demorar
           // esta respuesta ni poder disparar el .catch() de abajo (que le
@@ -983,12 +996,41 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
           void this.graphIngestService.ingestTrack(authorUsername, query, result.track).catch(() => {});
         }
       })
-      .catch(async (error: Error) => {
-        await this.utilsService.sleep(responseDelay);
-        if (searchingId) this.chatSocketService.deleteMessage(searchingId);
-        this.sendBotMessage(`@${authorUsername} ${this.friendlyVideoError(error, query)}`);
-      })
+      .catch((error: Error) =>
+        this.sendMusicFailure(authorUsername, query, 'video', this.friendlyVideoError(error, query), searchingId, responseDelay),
+      )
       .finally(admission.release);
+  }
+
+  /**
+   * Avisa que un pedido de canción/video falló. La frase la redacta el modelo
+   * con la voz del bot a partir del texto fijo (`problem`), en paralelo con la
+   * pausa de siempre; si el modelo falla o no dice nada, sale el texto fijo.
+   * Nunca rechaza: corre dentro del `.catch` del pedido.
+   */
+  private async sendMusicFailure(
+    authorUsername: string,
+    query: string,
+    kind: 'song' | 'video',
+    problem: string,
+    searchingId: string | null | undefined,
+    responseDelay: number,
+  ): Promise<void> {
+    const [line] = await Promise.all([
+      this.chatService.musicFailureLine
+        ? this.chatService
+            .musicFailureLine(this.chatSocketService.username ?? 'bot', authorUsername, {
+              query,
+              kind,
+              // Sin el emoji del principio: es del texto fijo, el modelo pone el suyo.
+              problem: problem.replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, ''),
+            })
+            .catch(() => '')
+        : Promise.resolve(''),
+      this.utilsService.sleep(responseDelay),
+    ]);
+    if (searchingId) this.chatSocketService.deleteMessage(searchingId);
+    this.sendBotMessage(`@${authorUsername} ${line || problem}`);
   }
 
   /** Same friendly mapping as music but with a video-flavoured default. */

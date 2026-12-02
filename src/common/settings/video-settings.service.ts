@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { BotSettingsService } from './bot-settings.service';
 
 /**
  * Cómo se entrega un `!video`:
@@ -9,49 +10,51 @@ import { ConfigService } from '@nestjs/config';
  */
 export type VideoMode = 'youtube' | 'upload';
 
+const ENABLED = 'video.enabled';
+const MODE = 'video.mode';
+
 /**
  * Dueño de los dos interruptores de `!video`: si está habilitado y de qué
  * forma se entrega. `BotService` (dispatcher) y `BotCommandsService`
- * (`!ayuda`, `!videos`) leen de acá y no de `ConfigService`, así los
- * overrides de `!videos` los mueven a los dos.
+ * (`!ayuda`, `!videos`) leen de acá y no de `ConfigService`, así los cambios
+ * de `!videos` los mueven a los dos.
  *
  * Mismo patrón que `CrossContextSettingsService`: `VIDEO_ENABLED` /
- * `VIDEO_MODE` del `.env` como default, overrides en memoria que se pierden
- * al reiniciar.
+ * `VIDEO_MODE` del `.env` como valor de arranque, y lo que se cambie con
+ * `!videos` (o `!config`) queda guardado en `bot_settings`.
  */
 @Injectable()
 export class VideoSettingsService {
-  private override: boolean | null = null;
-  private modeOverride: VideoMode | null = null;
+  private readonly settings: BotSettingsService;
 
-  constructor(private readonly configService: ConfigService) {}
-
-  isEnabled(): boolean {
-    if (this.override !== null) return this.override;
-    return this.configService.get<boolean>('video.enabled') === true;
+  constructor(configService: ConfigService, @Optional() settings?: BotSettingsService) {
+    this.settings = settings ?? BotSettingsService.memoryOnly(configService);
   }
 
-  /** `null` limpia el override y devuelve el control al `.env`. */
-  setOverride(value: boolean | null): void {
-    this.override = value;
+  isEnabled(): boolean {
+    return this.settings.get<boolean>(ENABLED) === true;
+  }
+
+  /** `null` borra el valor guardado y devuelve el control al `.env`. */
+  setOverride(value: boolean | null, updatedBy = ''): Promise<boolean> {
+    return this.settings.setOrReset(ENABLED, value, updatedBy);
   }
 
   getMode(): VideoMode {
-    if (this.modeOverride !== null) return this.modeOverride;
-    return this.configService.get<string>('video.mode') === 'upload' ? 'upload' : 'youtube';
+    return this.settings.get<string>(MODE) === 'upload' ? 'upload' : 'youtube';
   }
 
-  /** `null` limpia el override y devuelve el control al `.env`. */
-  setModeOverride(mode: VideoMode | null): void {
-    this.modeOverride = mode;
+  /** `null` borra el valor guardado y devuelve el control al `.env`. */
+  setModeOverride(mode: VideoMode | null, updatedBy = ''): Promise<boolean> {
+    return this.settings.setOrReset(MODE, mode, updatedBy);
   }
 
   getInfo(): { enabled: boolean; source: 'env' | 'override'; mode: VideoMode; modeSource: 'env' | 'override' } {
     return {
       enabled: this.isEnabled(),
-      source: this.override === null ? 'env' : 'override',
+      source: this.settings.source(ENABLED) === 'db' ? 'override' : 'env',
       mode: this.getMode(),
-      modeSource: this.modeOverride === null ? 'env' : 'override',
+      modeSource: this.settings.source(MODE) === 'db' ? 'override' : 'env',
     };
   }
 }

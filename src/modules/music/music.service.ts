@@ -561,6 +561,7 @@ export class MusicService {
       text: `🎬 <@${username}> Aquí tienes "${video.title}": ${body}`,
       track: null,
       media: body,
+      title: video.title,
     };
   }
 

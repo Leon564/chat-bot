@@ -39,7 +39,7 @@ describe('ProactiveService', () => {
     expect(service.shouldTry(charla)).toBe(true);
   });
 
-  it('con probabilidad 0 está apagado, salvo override en runtime', () => {
+  it('con probabilidad 0 está apagado, salvo que se encienda por comando', () => {
     const { service } = build({ 'bot.proactiveChance': 0 });
     expect(service.shouldTry(charla)).toBe(false);
     service.setOverride(true);

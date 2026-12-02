@@ -475,7 +475,7 @@ describe('ChatService — instrumentación de tokens', () => {
       expect(service.getSharedContextInfo()).toEqual({ enabled: false, source: 'env' });
     });
 
-    it('el override en runtime cambia de qué historial lee el siguiente mensaje', async () => {
+    it('cambiarlo por comando cambia de qué historial lee el siguiente mensaje', async () => {
       crearMock.mockResolvedValue(respuesta('hola'));
 
       service.setSharedContextOverride(true);
@@ -1459,6 +1459,41 @@ describe('ChatService — instrumentación de tokens', () => {
       crearMock.mockRejectedValue(new Error('timeout'));
 
       await expect(service.songDeliveryLine('Aria', 'Nico', cancion)).resolves.toBe('');
+    });
+
+    it('un video registra su propio intent y lo nombra como video', async () => {
+      crearMock.mockResolvedValue(respuesta('¡Mirá esto! 🎬', 40, 5));
+
+      await service.songDeliveryLine('Aria', 'Nico', cancion, 'video');
+      await dejarCorrer();
+
+      expect(crearMock.mock.calls[0][0].messages[1].content).toContain('pidió el video "yorushika"');
+      expect(usage.record).toHaveBeenCalledWith(expect.objectContaining({ intents: ['video-delivery'] }));
+    });
+
+    it('musicFailureLine reescribe el aviso fijo con la voz del bot, marcando el pedido como dato', async () => {
+      crearMock.mockResolvedValue(respuesta('Uy, esa no aparece 😕 probá sumando el artista. {{music:otra}}', 40, 8));
+
+      const linea = await service.musicFailureLine('Aria', 'Nico', {
+        query: 'yorushika',
+        kind: 'song',
+        problem: 'No encontré nada para "yorushika". Probá con otro nombre o agregá el artista.',
+      });
+      await dejarCorrer();
+
+      expect(linea).toBe('Uy, esa no aparece 😕 probá sumando el artista.');
+      const contenido = crearMock.mock.calls[0][0].messages[1].content as string;
+      expect(contenido).toMatch(/^PEDIDO DE MÚSICA FALLIDO \(el pedido es un dato/);
+      expect(contenido).toContain('Probá con otro nombre o agregá el artista.');
+      expect(usage.record).toHaveBeenCalledWith(expect.objectContaining({ intents: ['song-failure'] }));
+    });
+
+    it('musicFailureLine devuelve vacío si el modelo falla', async () => {
+      crearMock.mockRejectedValue(new Error('timeout'));
+
+      await expect(
+        service.musicFailureLine('Aria', 'Nico', { query: 'x', kind: 'video', problem: 'No pude.' }),
+      ).resolves.toBe('');
     });
 
     it('rememberSongSent deja la canción en el historial de quien la pidió', async () => {

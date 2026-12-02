@@ -77,6 +77,10 @@ export default () => ({
     // (0..1, 0 apaga) y pausa mínima global entre intentos. Ver ProactiveService.
     proactiveChance: Math.min(1, Math.max(0, parseFloatEnv(process.env.PROACTIVE_CHANCE, 0.06))),
     proactiveCooldownMinutes: Math.max(1, parseFloatEnv(process.env.PROACTIVE_COOLDOWN_MINUTES, 15)),
+    // Encendido/apagado explícito de los espontáneos (`!proactivo on|off`). `null`
+    // = automático: encendidos si la probabilidad es > 0. No tiene variable de
+    // .env: sólo se cambia por comando y queda en `bot_settings`.
+    proactiveEnabled: null as boolean | null,
     // Contexto cruzado entre usuarios. Apagado por defecto: es opt-in.
     // Enciende dos capacidades — que el bot lea del grafo de OTROS usuarios
     // mencionados y que acepte hechos sobre terceros. Los recados ya NO
