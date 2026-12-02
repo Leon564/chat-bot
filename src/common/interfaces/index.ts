@@ -23,6 +23,11 @@ export interface MusicResult {
    * archivo) en vez del `text` fijo, que queda como fallback.
    */
   media?: string;
+  /**
+   * Título de lo que se encontró, también cuando `track` es `null` (videos
+   * insertados de YouTube): lo usa la frase de entrega del modelo.
+   */
+  title?: string;
 }
 
 /**

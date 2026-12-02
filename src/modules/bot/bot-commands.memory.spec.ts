@@ -154,16 +154,16 @@ describe('Comandos de la memoria a largo plazo', () => {
   it('!memoria on|off|reset|status', async () => {
     const { send, events, settings, embeddings } = await build({ enabled: false });
     await send('!memoria on', 'admin');
-    expect(settings.setOverride).toHaveBeenLastCalledWith(true);
+    expect(settings.setOverride).toHaveBeenLastCalledWith(true, 'Victoria');
     await send('!memoria status', 'admin');
     expect(events[events.length - 1]).toContain('encendida');
-    expect(events[events.length - 1]).toContain('override');
+    expect(events[events.length - 1]).toContain('guardado');
     expect(events[events.length - 1]).toContain('externa');
     embeddings.currentSource.mockReturnValue('keywords');
     await send('!memoria', 'superAdmin');
     expect(events[events.length - 1]).toContain('palabras clave');
     await send('!memoria off', 'admin');
-    expect(settings.setOverride).toHaveBeenLastCalledWith(false);
+    expect(settings.setOverride).toHaveBeenLastCalledWith(false, 'Victoria');
     await send('!memoria reset', 'admin');
     expect(settings.setOverride).toHaveBeenLastCalledWith(null);
     expect(events[events.length - 1]).toContain('apagada');

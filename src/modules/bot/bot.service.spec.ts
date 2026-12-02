@@ -1646,7 +1646,7 @@ describe('!sharedcontext', () => {
 
     await service['commands']['handleSharedContextCommand'](`!sharedcontext ${sub}`, 'leon', 'superAdmin');
 
-    expect(chat.setSharedContextOverride).toHaveBeenCalledWith(esperado);
+    expect(chat.setSharedContextOverride).toHaveBeenCalledWith(...(esperado === null ? [null] : [esperado, 'leon']));
   });
 
   it('sin subcomando informa el estado y de dónde sale', async () => {
@@ -1656,7 +1656,7 @@ describe('!sharedcontext', () => {
     await service['commands']['handleSharedContextCommand']('!sharedcontext', 'leon', 'admin');
 
     expect(chat.setSharedContextOverride).not.toHaveBeenCalled();
-    expect(sent.join(' ')).toContain('activado (override en runtime)');
+    expect(sent.join(' ')).toContain('activado (guardado)');
   });
 
   it('un subcomando desconocido muestra el uso', async () => {
@@ -1699,7 +1699,7 @@ describe('!contextocruzado', () => {
     const handled = await service['commands']['handleCrossContextCommand']('!contextocruzado on', 'leon', 'admin');
 
     expect(handled).toBe(true);
-    expect(setOverride).toHaveBeenCalledWith(true);
+    expect(setOverride).toHaveBeenCalledWith(true, 'leon');
   });
 
   it('reset devuelve el control al .env', async () => {
@@ -1796,7 +1796,7 @@ describe('!videos', () => {
     expect(processVideo).toHaveBeenLastCalledWith('algo', 'lyna', expect.anything(), { embed: true });
 
     await service['commands']['handleVideoToggleCommand']('!videos', 'leon', 'admin');
-    expect(sent[sent.length - 1]).toContain('insertan desde YouTube, sin subir archivos (override en runtime)');
+    expect(sent[sent.length - 1]).toContain('insertan desde YouTube, sin subir archivos (guardado)');
   });
 
   it('un no-admin no puede cambiar el modo', async () => {
@@ -2199,8 +2199,8 @@ describe('entrega de recados', () => {
 
 describe('BotService — entrega de canciones', () => {
   let service: BotService;
-  let chat: { chat: jest.Mock; songDeliveryLine: jest.Mock; rememberSongSent: jest.Mock };
-  let music: { processMusic: jest.Mock; getQueueStatus: jest.Mock };
+  let chat: { chat: jest.Mock; songDeliveryLine: jest.Mock; rememberSongSent: jest.Mock; musicFailureLine: jest.Mock };
+  let music: { processMusic: jest.Mock; processVideo: jest.Mock; getQueueStatus: jest.Mock };
   let socket: {
     onMessage: jest.Mock;
     getReplyContext: jest.Mock;
@@ -2225,9 +2225,16 @@ describe('BotService — entrega de canciones', () => {
       chat: jest.fn(),
       songDeliveryLine: jest.fn().mockResolvedValue('¡Ahí va! 🎧'),
       rememberSongSent: jest.fn().mockResolvedValue(undefined),
+      musicFailureLine: jest.fn().mockResolvedValue('Uy, no la encontré 😕 probá con el artista.'),
     };
     music = {
       processMusic: jest.fn().mockResolvedValue({ text: 'TEXTO FIJO', track, media }),
+      processVideo: jest.fn().mockResolvedValue({
+        text: 'VIDEO FIJO',
+        track: null,
+        media: '[youtube]abc123[/youtube]',
+        title: 'Ita Song (MV)',
+      }),
       getQueueStatus: jest.fn(),
     };
     socket = {
@@ -2316,6 +2323,77 @@ describe('BotService — entrega de canciones', () => {
     expect(chat.songDeliveryLine).not.toHaveBeenCalled();
     expect(chat.rememberSongSent).not.toHaveBeenCalled();
     expect(socket.sendMessage).toHaveBeenLastCalledWith(expect.stringContaining('SE PROCESÓ PERO…'));
+  });
+
+  it('si el pedido falla, el aviso lo redacta el modelo a partir del texto fijo', async () => {
+    music.processMusic.mockRejectedValue(new Error('No se encontraron resultados para "yorushika"'));
+
+    await pedir('!music yorushika');
+
+    expect(chat.musicFailureLine).toHaveBeenCalledWith('Aria', 'Nico', {
+      query: 'yorushika',
+      kind: 'song',
+      // Sin el emoji del texto fijo: el modelo pone el suyo.
+      problem: 'No encontré nada para "yorushika". Probá con otro nombre o agregá el artista.',
+    });
+    expect(socket.deleteMessage).toHaveBeenCalledWith('buscando-id');
+    expect(socket.sendMessage).toHaveBeenLastCalledWith(
+      expect.stringContaining('@Nico Uy, no la encontré 😕 probá con el artista.'),
+    );
+  });
+
+  it('si el modelo no redacta el aviso de error, sale el texto fijo', async () => {
+    music.processMusic.mockRejectedValue(new Error('No se encontraron resultados para "yorushika"'));
+    chat.musicFailureLine.mockResolvedValue('');
+
+    await pedir('!music yorushika');
+
+    expect(socket.sendMessage).toHaveBeenLastCalledWith(
+      expect.stringContaining('🔎 No encontré nada para "yorushika"'),
+    );
+  });
+
+  describe('!video', () => {
+    type ConVideo = { handleVideoRequest(message: string, authorUsername: string): Promise<void> };
+    const pedirVideo = async (message: string) => {
+      await (service as unknown as ConVideo).handleVideoRequest(message, 'Nico');
+      for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+    };
+
+    it('entrega con la frase del modelo aunque el video insertado no tenga pista', async () => {
+      await pedirVideo('!video yorushika mv');
+
+      expect(chat.songDeliveryLine).toHaveBeenCalledWith(
+        'Aria',
+        'Nico',
+        { title: 'Ita Song (MV)', artist: null, query: 'yorushika mv' },
+        'video',
+      );
+      expect(socket.sendMessage).toHaveBeenLastCalledWith(
+        expect.stringContaining('🎬 <@Nico> ¡Ahí va! 🎧 [youtube]abc123[/youtube]'),
+      );
+      expect(socket.sendMessage).not.toHaveBeenCalledWith(expect.stringContaining('VIDEO FIJO'));
+    });
+
+    it('sin frase del modelo sale el texto fijo', async () => {
+      chat.songDeliveryLine.mockResolvedValue('');
+
+      await pedirVideo('!video yorushika mv');
+
+      expect(socket.sendMessage).toHaveBeenLastCalledWith(expect.stringContaining('VIDEO FIJO'));
+    });
+
+    it('el error de un video también lo redacta el modelo', async () => {
+      music.processVideo.mockRejectedValue(new Error('El video es demasiado largo'));
+
+      await pedirVideo('!video yorushika mv');
+
+      expect(chat.musicFailureLine).toHaveBeenCalledWith(
+        'Aria',
+        'Nico',
+        expect.objectContaining({ kind: 'video', query: 'yorushika mv' }),
+      );
+    });
   });
 });
 

@@ -25,6 +25,8 @@ import { probe, formatProbe, formatUptime, ProbeResult } from './status-probe';
 import { ReminderService, MAX_PENDING_REMINDERS } from '../chat/reminder.service';
 import { BotOutputService } from './bot-output.service';
 import { createLog } from '../../common/utils/log';
+import { BotSettingsService } from '../../common/settings/bot-settings.service';
+import { findSetting, formatSettingValue, parseSettingInput } from '../../common/settings/bot-settings.registry';
 
 const log = createLog('BotCommandsService');
 
@@ -110,6 +112,8 @@ export class BotCommandsService {
     @Optional() private readonly memoryStore?: MemoryStore,
     @Optional() private readonly memorySettings?: MemorySettingsService,
     @Optional() private readonly embeddings?: EmbeddingService,
+    // Ajustes guardados en Mongo (`!config`). Opcional para los tests armados a mano.
+    @Optional() private readonly botSettings?: BotSettingsService,
   ) {}
 
   private static readonly SOURCE_LABEL: Record<string, string> = {
@@ -132,6 +136,7 @@ export class BotCommandsService {
   async handle(content: string, authorUsername: string, authorRole?: string): Promise<boolean> {
     return (
       (await this.handlePersonalityCommand(content, authorUsername, authorRole)) ||
+      (await this.handleConfigCommand(content, authorUsername, authorRole)) ||
       (await this.handleCrossContextCommand(content, authorUsername, authorRole)) ||
       (await this.handleSharedContextCommand(content, authorUsername, authorRole)) ||
       (await this.handleVideoToggleCommand(content, authorUsername, authorRole)) ||
@@ -380,6 +385,99 @@ export class BotCommandsService {
     return this.output.splitForChat(text, overhead);
   }
 
+  // ─── !config (admins) ────────────────────────────────────────────────────
+
+  /** '' si se guardó; si no, el aviso de que el cambio dura hasta el reinicio. */
+  private async savedNote(saving: Promise<boolean> | boolean | void): Promise<string> {
+    // Sólo un `false` explícito (o un rechazo) cuenta como "no se guardó".
+    const saved = await Promise.resolve(saving).then((v) => v !== false, () => false);
+    return saved ? '' : ' ⚠️ No pude guardarlo en la base: vale hasta que me reinicien.';
+  }
+
+  /**
+   * `!config` — límites y ajustes del bot, guardados en `bot_settings`
+   * (`BotSettingsService`), sólo admin:
+   * - `!config` lista todo, por grupo, con el valor y de dónde sale;
+   * - `!config <prefijo>` (p. ej. `!config musica`) lista sólo los que empiezan así;
+   * - `!config <ajuste> <valor>` lo cambia y lo guarda;
+   * - `!config <ajuste> reset` lo devuelve al `.env`.
+   * Los interruptores con comando propio (`!videos`, `!memoria`…) escriben en
+   * el mismo lugar, así que los dos caminos siempre muestran lo mismo.
+   */
+  private async handleConfigCommand(content: string, authorUsername: string, authorRole?: string): Promise<boolean> {
+    const match = content.trim().match(/^!(?:config|ajustes)(?:\s+(\S+))?(?:\s+(.+))?$/i);
+    if (!match || !this.botSettings) return false;
+    if (authorRole !== 'admin' && authorRole !== 'superAdmin') {
+      this.sendBotMessage(`@${authorUsername} ❌ Solo admins pueden cambiar la configuración.`);
+      return true;
+    }
+
+    const name = (match[1] ?? '').toLowerCase();
+    const rawValue = (match[2] ?? '').trim();
+    const def = name ? findSetting(name) : undefined;
+
+    if (!def || !rawValue) {
+      const views = this.botSettings.list().filter((v) => !name || v.def.name.startsWith(name));
+      if (!views.length) {
+        this.sendBotMessage(`@${authorUsername} No conozco el ajuste "${name}". Mirá la lista con !config.`);
+        return true;
+      }
+      await this.sendConfigList(authorUsername, views);
+      return true;
+    }
+
+    // "default" también resetea, salvo donde es un valor válido (personalidad).
+    if (/^(reset|env)$/i.test(rawValue) || (def.type !== 'enum' && /^default$/i.test(rawValue))) {
+      await this.resetSetting(authorUsername, def.path);
+      return true;
+    }
+
+    const parsed = parseSettingInput(def, rawValue);
+    if (parsed.ok === false) {
+      this.sendBotMessage(`@${authorUsername} ❌ ${def.name}: ${parsed.error}.`);
+      return true;
+    }
+    const note = await this.savedNote(this.botSettings.set(def.path, parsed.value, authorUsername));
+    this.sendBotMessage(`@${authorUsername} ✅ ${def.name} = ${formatSettingValue(def, parsed.value)} (${def.label}).${note}`);
+    log.info(`⚙️ [CONFIG] ${authorUsername} → ${def.path} = ${JSON.stringify(parsed.value)}`);
+    return true;
+  }
+
+  private async resetSetting(authorUsername: string, path: string): Promise<void> {
+    const def = findSetting(path);
+    const saved = await this.botSettings.reset(path);
+    const value = formatSettingValue(def, this.botSettings.get(path));
+    this.sendBotMessage(
+      `@${authorUsername} ↩️ ${def.name} vuelve al valor del .env: ${value}.` +
+        (saved ? '' : ' ⚠️ No pude borrarlo de la base: al reiniciar vuelve el valor guardado.'),
+    );
+    log.info(`⚙️ [CONFIG] ${authorUsername} → ${path} reset`);
+  }
+
+  private async sendConfigList(
+    authorUsername: string,
+    views: ReturnType<BotSettingsService['list']>,
+  ): Promise<void> {
+    const lines: string[] = ['⚙️ Configuración (✏️ = cambiado por comando; el resto sale del .env):'];
+    let group = '';
+    for (const view of views) {
+      if (view.def.group !== group) {
+        group = view.def.group;
+        lines.push('', `${group}:`);
+      }
+      const mark = view.source === 'db' ? ' ✏️' : '';
+      lines.push(`• ${view.def.name} = ${formatSettingValue(view.def, view.value)}${mark} — ${view.def.label}`);
+    }
+    lines.push('', 'Cambiar: !config <ajuste> <valor> · volver al .env: !config <ajuste> reset');
+
+    const parts = this.splitForChat(lines.join('\n'), `@${authorUsername} `.length);
+    const responseDelay = this.configService.get<number>('bot.responseDelay') || 1000;
+    for (let i = 0; i < parts.length; i++) {
+      this.sendBotMessage(i === 0 ? `@${authorUsername} ${parts[i]}` : parts[i]);
+      if (i < parts.length - 1) await this.utilsService.sleep(responseDelay);
+    }
+  }
+
   // ─── Personality command (admins) ────────────────────────────────────────
 
   /**
@@ -404,14 +502,14 @@ export class BotCommandsService {
     }
 
     if (sub === 'default' || sub === 'unfiltered') {
-      this.chatService.setPersonalityOverride(sub);
-      this.sendBotMessage(`@${authorUsername} ✅ Personalidad cambiada a "${sub}".`);
+      const note = await this.savedNote(this.chatService.setPersonalityOverride(sub, authorUsername));
+      this.sendBotMessage(`@${authorUsername} ✅ Personalidad cambiada a "${sub}".${note}`);
       log.info(`🎭 [PERSONALITY] ${authorUsername} → ${sub}`);
       return true;
     }
 
     if (sub === 'reset' || sub === 'env') {
-      this.chatService.setPersonalityOverride(null);
+      await this.chatService.setPersonalityOverride(null);
       const info = this.chatService.getPersonalityInfo();
       this.sendBotMessage(
         `@${authorUsername} ↩️ Personalidad reseteada al valor del .env: "${info.current}".`,
@@ -422,7 +520,7 @@ export class BotCommandsService {
 
     if (sub === 'status') {
       const info = this.chatService.getPersonalityInfo();
-      const note = info.source === 'override' ? ' (override en runtime)' : ' (del .env)';
+      const note = info.source === 'override' ? ' (guardado)' : ' (del .env)';
       this.sendBotMessage(`@${authorUsername} 🎭 Personalidad actual: "${info.current}"${note}.`);
       return true;
     }
@@ -451,16 +549,17 @@ export class BotCommandsService {
       return true;
     }
     const sub = (match[1] ?? 'status').toLowerCase();
-    if (sub === 'on' || sub === 'off') this.memorySettings.setOverride(sub === 'on');
-    else if (sub === 'reset' || sub === 'env') this.memorySettings.setOverride(null);
+    let note = '';
+    if (sub === 'on' || sub === 'off') note = await this.savedNote(this.memorySettings.setOverride(sub === 'on', authorUsername));
+    else if (sub === 'reset' || sub === 'env') await this.memorySettings.setOverride(null);
     else if (sub !== 'status') {
       this.sendBotMessage(`@${authorUsername} Uso: !memoria on|off|reset|status`);
       return true;
     }
     const info = this.memorySettings.getInfo();
-    const origin = info.source === 'override' ? 'override en runtime' : 'del .env';
+    const origin = info.source === 'override' ? 'guardado' : 'del .env';
     this.sendBotMessage(
-      `@${authorUsername} 🧠 Memoria a largo plazo: ${info.enabled ? 'encendida' : 'apagada'} (${origin}) · búsqueda: ${this.memorySourceLabel()}.`,
+      `@${authorUsername} 🧠 Memoria a largo plazo: ${info.enabled ? 'encendida' : 'apagada'} (${origin}) · búsqueda: ${this.memorySourceLabel()}.${note}`,
     );
     return true;
   }
@@ -481,16 +580,16 @@ export class BotCommandsService {
     }
 
     if (sub === 'on' || sub === 'off') {
-      this.crossContextSettings.setOverride(sub === 'on');
+      const note = await this.savedNote(this.crossContextSettings.setOverride(sub === 'on', authorUsername));
       this.sendBotMessage(
-        `@${authorUsername} ✅ Contexto cruzado ${sub === 'on' ? 'activado' : 'desactivado'}.`,
+        `@${authorUsername} ✅ Contexto cruzado ${sub === 'on' ? 'activado' : 'desactivado'}.${note}`,
       );
       log.info(`🔗 [CROSS-CONTEXT] ${authorUsername} → ${sub}`);
       return true;
     }
 
     if (sub === 'reset' || sub === 'env') {
-      this.crossContextSettings.setOverride(null);
+      await this.crossContextSettings.setOverride(null);
       const info = this.crossContextSettings.getInfo();
       this.sendBotMessage(
         `@${authorUsername} ↩️ Contexto cruzado reseteado al valor del .env: ${info.enabled ? 'activado' : 'desactivado'}.`,
@@ -500,7 +599,7 @@ export class BotCommandsService {
 
     if (sub === 'status') {
       const info = this.crossContextSettings.getInfo();
-      const note = info.source === 'override' ? ' (override en runtime)' : ' (del .env)';
+      const note = info.source === 'override' ? ' (guardado)' : ' (del .env)';
       this.sendBotMessage(
         `@${authorUsername} 🔗 Contexto cruzado: ${info.enabled ? 'activado' : 'desactivado'}${note}.`,
       );
@@ -520,8 +619,8 @@ export class BotCommandsService {
    */
   /**
    * `!proactivo on|off|reset|status`: interruptor en caliente de los
-   * comentarios espontáneos (`ProactiveService`), sólo admin. Se pierde al
-   * reiniciar, como el de `!sharedcontext`.
+   * comentarios espontáneos (`ProactiveService`), sólo admin. Queda guardado
+   * en `bot_settings`, como el de `!sharedcontext`.
    */
   private async handleProactiveCommand(
     content: string,
@@ -548,11 +647,11 @@ export class BotCommandsService {
         this.sendBotMessage(`@${authorUsername} El porcentaje va de 0 a 100.`);
         return true;
       }
-      this.proactive.setChance(value / 100);
+      const note = await this.savedNote(this.proactive.setChance(value / 100, authorUsername));
       this.sendBotMessage(
-        value === 0
+        (value === 0
           ? `@${authorUsername} ✅ Comentarios espontáneos apagados (0 %).`
-          : `@${authorUsername} ✅ Comentarios espontáneos: ${value} % por mensaje.`,
+          : `@${authorUsername} ✅ Comentarios espontáneos: ${value} % por mensaje.`) + note,
       );
       return true;
     }
@@ -564,20 +663,20 @@ export class BotCommandsService {
         this.sendBotMessage(`@${authorUsername} Uso: !proactivo pausa <minutos> (de 1 a 1440).`);
         return true;
       }
-      this.proactive.setCooldownMinutes(minutes);
-      this.sendBotMessage(`@${authorUsername} ✅ Como mucho un comentario espontáneo cada ${minutes} min.`);
+      const note = await this.savedNote(this.proactive.setCooldownMinutes(minutes, authorUsername));
+      this.sendBotMessage(`@${authorUsername} ✅ Como mucho un comentario espontáneo cada ${minutes} min.${note}`);
       return true;
     }
 
     if (sub === 'on' || sub === 'off') {
-      this.proactive.setOverride(sub === 'on');
-      this.sendBotMessage(`@${authorUsername} ✅ Comentarios espontáneos ${sub === 'on' ? 'activados' : 'desactivados'}.`);
+      const note = await this.savedNote(this.proactive.setOverride(sub === 'on', authorUsername));
+      this.sendBotMessage(`@${authorUsername} ✅ Comentarios espontáneos ${sub === 'on' ? 'activados' : 'desactivados'}.${note}`);
       return true;
     }
-    if (sub === 'reset' || sub === 'env') this.proactive.setOverride(null);
+    if (sub === 'reset' || sub === 'env') await this.proactive.setOverride(null);
     if (sub === 'reset' || sub === 'env' || sub === 'status') {
       const info = this.proactive.getInfo();
-      const note = info.source === 'override' ? ' (override en runtime)' : ' (del .env)';
+      const note = info.source === 'override' ? ' (guardado)' : ' (del .env)';
       this.sendBotMessage(
         `@${authorUsername} 🗣️ Comentarios espontáneos: ${info.enabled ? 'activados' : 'desactivados'}${note}. ` +
           `Probabilidad ${Math.round(info.chance * 100)} % por mensaje, como mucho uno cada ${info.cooldownMinutes} min.`,
@@ -604,16 +703,16 @@ export class BotCommandsService {
     }
 
     if (sub === 'on' || sub === 'off') {
-      this.chatService.setSharedContextOverride(sub === 'on');
+      const note = await this.savedNote(this.chatService.setSharedContextOverride(sub === 'on', authorUsername));
       this.sendBotMessage(
-        `@${authorUsername} ✅ Contexto compartido ${sub === 'on' ? 'activado' : 'desactivado'}.`,
+        `@${authorUsername} ✅ Contexto compartido ${sub === 'on' ? 'activado' : 'desactivado'}.${note}`,
       );
       log.info(`👥 [SHARED-CONTEXT] ${authorUsername} → ${sub}`);
       return true;
     }
 
     if (sub === 'reset' || sub === 'env') {
-      this.chatService.setSharedContextOverride(null);
+      await this.chatService.setSharedContextOverride(null);
       const info = this.chatService.getSharedContextInfo();
       this.sendBotMessage(
         `@${authorUsername} ↩️ Contexto compartido reseteado al valor del .env: ${info.enabled ? 'activado' : 'desactivado'}.`,
@@ -624,7 +723,7 @@ export class BotCommandsService {
 
     if (sub === 'status') {
       const info = this.chatService.getSharedContextInfo();
-      const note = info.source === 'override' ? ' (override en runtime)' : ' (del .env)';
+      const note = info.source === 'override' ? ' (guardado)' : ' (del .env)';
       this.sendBotMessage(
         `@${authorUsername} 👥 Contexto compartido: ${info.enabled ? 'activado' : 'desactivado'}${note}.`,
       );
@@ -652,8 +751,8 @@ export class BotCommandsService {
    * - `reset` devuelve los dos al `.env`.
    * En plural para no chocar con `!video <búsqueda>`
    * (`MusicService.isVideoRequest` exige espacio tras `!video`, así que
-   * `!videos …` nunca se toma como pedido). Los overrides viven en memoria y
-   * se pierden al reiniciar, como el de `!contextocruzado`.
+   * `!videos …` nunca se toma como pedido). Lo que se cambie queda guardado
+   * en `bot_settings`, como el de `!contextocruzado`.
    */
   private async handleVideoToggleCommand(
     content: string,
@@ -675,23 +774,22 @@ export class BotCommandsService {
     const sub = (match[1] ?? 'status').toLowerCase();
 
     if (sub === 'on' || sub === 'off') {
-      this.videoSettings.setOverride(sub === 'on');
-      this.sendBotMessage(`@${authorUsername} ✅ Comando !video ${sub === 'on' ? 'habilitado' : 'deshabilitado'}.`);
+      const note = await this.savedNote(this.videoSettings.setOverride(sub === 'on', authorUsername));
+      this.sendBotMessage(`@${authorUsername} ✅ Comando !video ${sub === 'on' ? 'habilitado' : 'deshabilitado'}.${note}`);
       log.info(`🎬 [VIDEO] ${authorUsername} → ${sub}`);
       return true;
     }
 
     if (sub === 'youtube' || sub === 'subir' || sub === 'upload') {
       const mode = sub === 'youtube' ? 'youtube' : 'upload';
-      this.videoSettings.setModeOverride(mode);
-      this.sendBotMessage(`@${authorUsername} ✅ Los videos ahora se ${this.describeVideoMode(mode)}.`);
+      const note = await this.savedNote(this.videoSettings.setModeOverride(mode, authorUsername));
+      this.sendBotMessage(`@${authorUsername} ✅ Los videos ahora se ${this.describeVideoMode(mode)}.${note}`);
       log.info(`🎬 [VIDEO] ${authorUsername} → modo ${mode}`);
       return true;
     }
 
     if (sub === 'reset' || sub === 'env') {
-      this.videoSettings.setOverride(null);
-      this.videoSettings.setModeOverride(null);
+      await Promise.all([this.videoSettings.setOverride(null), this.videoSettings.setModeOverride(null)]);
       const info = this.videoSettings.getInfo();
       this.sendBotMessage(
         `@${authorUsername} ↩️ !video reseteado al valor del .env: ${info.enabled ? 'habilitado' : 'deshabilitado'}, ` +
@@ -703,7 +801,7 @@ export class BotCommandsService {
 
     if (sub === 'status') {
       const info = this.videoSettings.getInfo();
-      const note = (source: 'env' | 'override') => (source === 'override' ? ' (override en runtime)' : ' (del .env)');
+      const note = (source: 'env' | 'override') => (source === 'override' ? ' (guardado)' : ' (del .env)');
       this.sendBotMessage(
         `@${authorUsername} 🎬 Comando !video: ${info.enabled ? 'habilitado' : 'deshabilitado'}${note(info.source)}. ` +
           `Los videos se ${this.describeVideoMode(info.mode)}${note(info.modeSource)}.`,
@@ -887,6 +985,7 @@ export class BotCommandsService {
         '• !instruccion [30m|2h|1d] <texto> — instrucción para toda la sala',
         '• !instruccion quitar <n> | !instrucciones reset',
         '• !uso [24h|7d|30d] — consumo del modelo',
+        ...(this.botSettings ? ['• !config [grupo|ajuste] [valor|reset] — límites y ajustes (quedan guardados)'] : []),
         '• !personality default|unfiltered|reset|status',
         '• !sharedcontext on|off|reset|status',
         '• !estado — salud del bot y de los servicios externos',

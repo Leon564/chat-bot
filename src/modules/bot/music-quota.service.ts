@@ -21,7 +21,9 @@ export type MusicAdmission =
  * rate limit de `RateLimitService` y la cola de `MusicService` no tenía tope:
  * cualquiera, incluido un invitado, podía encolar descargas y subidas sin fin.
  *
- * Tres reglas, en este orden, todas configurables por `.env` (0 = sin tope):
+ * Tres reglas, en este orden, con el `.env` como valor de arranque y
+ * cambiables en caliente con `!config musica.…` (0 = sin tope; se guardan en
+ * `bot_settings` y se leen del `ConfigService` en cada pedido):
  *  1. pedidos en camino por persona: `MUSIC_MAX_PENDING_PER_USER` (2);
  *  2. pedidos en camino en todo el chat: `MUSIC_MAX_PENDING_GLOBAL` (8);
  *  3. un cupo por hora (ventana móvil): `MUSIC_PER_HOUR` para invitados (o sin
