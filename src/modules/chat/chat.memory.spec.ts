@@ -128,18 +128,51 @@ describe('ChatService — memoria a largo plazo', () => {
     expect(recall.recall.mock.calls[0][3]).toEqual({ followUp: 'Rinde el examen' });
   });
 
-  it('un RECUERDO de evento se guarda y programa sus seguimientos; el texto sale limpio', async () => {
-    crearMock.mockResolvedValue(respuesta('¡Suerte! RECUERDO(evento | Rinde el examen | examen, facultad | 2026-11-27 | | no)'));
-    const out = await service.chat('el viernes rindo', 'Aria', 'Victoria', { memory: {} });
-    expect(out).toBe('¡Suerte!');
-    expect(store.create).toHaveBeenCalledWith(
-      'Victoria',
-      expect.objectContaining({ kind: 'event', text: 'Rinde el examen', eventDate: '2026-11-27', keywords: ['examen', 'facultad'] }),
-      expect.any(Date),
-    );
-    expect(followups.schedule).toHaveBeenCalledWith(expect.objectContaining({ _id: 'm1' }), expect.any(Date));
-    expect(context.save.mock.calls[0][0].answer).toBe('¡Suerte!');
-  });
+  /**
+   * Los RECUERDO de abajo traen un evento con fecha fija (2026-11-27), y un
+   * evento con fecha ya pasada se guarda como dato. Se fija sólo `Date` antes
+   * de esa fecha para que el test no venza solo; los timers siguen reales.
+   */
+  const conRelojFijo = async (fn: () => Promise<void>): Promise<void> => {
+    jest.useFakeTimers({
+      now: new Date('2026-11-24T18:00:00Z'),
+      doNotFake: [
+        'hrtime',
+        'nextTick',
+        'performance',
+        'queueMicrotask',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
+        'requestIdleCallback',
+        'cancelIdleCallback',
+        'setImmediate',
+        'clearImmediate',
+        'setInterval',
+        'clearInterval',
+        'setTimeout',
+        'clearTimeout',
+      ],
+    });
+    try {
+      await fn();
+    } finally {
+      jest.useRealTimers();
+    }
+  };
+
+  it('un RECUERDO de evento se guarda y programa sus seguimientos; el texto sale limpio', () =>
+    conRelojFijo(async () => {
+      crearMock.mockResolvedValue(respuesta('¡Suerte! RECUERDO(evento | Rinde el examen | examen, facultad | 2026-11-27 | | no)'));
+      const out = await service.chat('el viernes rindo', 'Aria', 'Victoria', { memory: {} });
+      expect(out).toBe('¡Suerte!');
+      expect(store.create).toHaveBeenCalledWith(
+        'Victoria',
+        expect.objectContaining({ kind: 'event', text: 'Rinde el examen', eventDate: '2026-11-27', keywords: ['examen', 'facultad'] }),
+        expect.any(Date),
+      );
+      expect(followups.schedule).toHaveBeenCalledWith(expect.objectContaining({ _id: 'm1' }), expect.any(Date));
+      expect(context.save.mock.calls[0][0].answer).toBe('¡Suerte!');
+    }));
 
   it('si el store actualiza la fecha, reprograma en vez de programar', async () => {
     store.create.mockResolvedValue({ result: 'updated', memory: memoryDoc() });
