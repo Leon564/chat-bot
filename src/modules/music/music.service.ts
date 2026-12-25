@@ -130,19 +130,11 @@ export class MusicService {
     this.initializeYtDlp();
   }
 
-  private async initializeYtDlp(): Promise<void> {
+  private initializeYtDlp(): void {
     try {
       this.ytdlp = new YTDlpWrap();
-      log.info(`🔧 [YT-DLP] Inicializado como fallback`);
-      
-      // Verificar disponibilidad de forma asíncrona sin bloquear
-      this.ensureYtDlpAvailable().then(() => {
-        this.ytdlpAvailable = true;
-        log.info(`✅ [YT-DLP] yt-dlp está listo para usar`);
-      }).catch(error => {
-        this.ytdlpAvailable = false;
-        log.warn(`⚠️ [YT-DLP] yt-dlp no está disponible, solo se usará ytdl-core:`, error instanceof Error ? error.message : error);
-      });
+      log.info(`🔧 [YT-DLP] Inicializado, buscando el binario…`);
+      this.checkYtDlpInBackground();
     } catch (error) {
       log.warn(`⚠️ [YT-DLP] Error inicializando yt-dlp:`, error instanceof Error ? error.message : error);
       this.ytdlp = null;
@@ -150,30 +142,95 @@ export class MusicService {
     }
   }
 
+  /** Cada cuánto se vuelve a buscar yt-dlp si la última vez no estaba. */
+  private static readonly YTDLP_RECHECK_MS = 10 * 60_000;
+  private ytdlpCheckedAt = 0;
+  private ytdlpChecking: Promise<void> | null = null;
+
+  /**
+   * Busca (y si hace falta baja) yt-dlp sin frenar a nadie. Si falla, el
+   * pedido de música sigue con ytdl-core y `isYtDlpAvailable` lo reintenta
+   * más tarde: antes un fallo al arrancar (GitHub caído, red lenta) dejaba
+   * yt-dlp apagado hasta el próximo reinicio.
+   */
+  private checkYtDlpInBackground(): void {
+    if (this.ytdlpChecking || !this.ytdlp) return;
+    this.ytdlpCheckedAt = Date.now();
+    this.ytdlpChecking = this.ensureYtDlpAvailable()
+      .then(() => {
+        this.ytdlpAvailable = true;
+        log.info(`✅ [YT-DLP] Listo para usar (${this.ytdlp?.getBinaryPath()})`);
+      })
+      .catch((error) => {
+        this.ytdlpAvailable = false;
+        log.warn(
+          `⚠️ [YT-DLP] No disponible, se usará ytdl-core:`,
+          error instanceof Error ? error.message : error,
+        );
+      })
+      .finally(() => {
+        this.ytdlpChecking = null;
+      });
+  }
+
+  /** Donde se baja yt-dlp si no está instalado: una carpeta propia, no el cwd suelto. */
+  private localYtDlpPath(): string {
+    return path.resolve(process.cwd(), 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+  }
+
+  /**
+   * Elige el binario de yt-dlp, en este orden: `YTDLP_PATH`, el del sistema
+   * (PATH), el que ya se bajó a `bin/`, y si no hay ninguno lo baja de GitHub
+   * a `bin/`.
+   *
+   * Antes se bajaba con `downloadFromGithub()` a `./yt-dlp` pero la instancia
+   * seguía apuntando a `yt-dlp` a secas (búsqueda en el PATH, que no incluye
+   * el cwd), así que la verificación de después de la descarga fallaba
+   * siempre y en un servidor sin yt-dlp instalado nunca se usaba.
+   */
   private async ensureYtDlpAvailable(): Promise<void> {
     if (!this.ytdlp) {
       throw new Error('yt-dlp no está inicializado');
     }
 
-    try {
-      // Verificar si yt-dlp está disponible con timeout
-      await this.safeYtDlpExec(['--version'], 10000);
-      log.info(`✅ [YT-DLP] yt-dlp está disponible`);
-    } catch (error) {
-      log.info(`📥 [YT-DLP] yt-dlp no encontrado, intentando descarga automática...`);
+    const configured = this.configService.get<string>('music.ytdlpPath');
+    const local = this.localYtDlpPath();
+    const candidates = configured ? [configured] : ['yt-dlp', local];
+
+    for (const candidate of candidates) {
+      if (candidate !== 'yt-dlp' && !fs.existsSync(candidate)) continue;
+      this.ytdlp.setBinaryPath(candidate);
       try {
-        // Descargar yt-dlp automáticamente
-        await YTDlpWrap.downloadFromGithub();
-        log.info(`✅ [YT-DLP] yt-dlp descargado exitosamente`);
-        
-        // Verificar que funcione después de la descarga
-        await this.safeYtDlpExec(['--version'], 10000);
-        log.info(`✅ [YT-DLP] yt-dlp verificado después de descarga`);
-      } catch (downloadError) {
-        log.error(`❌ [YT-DLP] Error descargando o verificando yt-dlp:`, downloadError);
-        throw new Error(`No se pudo configurar yt-dlp: ${downloadError instanceof Error ? downloadError.message : downloadError}`);
+        await this.safeYtDlpExec(['--version'], 10_000);
+        if (candidate === local) this.updateLocalYtDlp();
+        return;
+      } catch {
+        // probar el siguiente
       }
     }
+    if (configured) {
+      throw new Error(`YTDLP_PATH=${configured} no responde a --version`);
+    }
+
+    log.info(`📥 [YT-DLP] No encontrado, bajándolo a ${local}…`);
+    fs.mkdirSync(path.dirname(local), { recursive: true });
+    await YTDlpWrap.downloadFromGithub(local);
+    this.ytdlp.setBinaryPath(local);
+    await this.safeYtDlpExec(['--version'], 10_000);
+    log.info(`✅ [YT-DLP] Descargado y verificado`);
+  }
+
+  /**
+   * YouTube cambia seguido y un yt-dlp viejo deja de bajar. El del sistema lo
+   * actualiza quien lo instaló; el que bajamos nosotros se actualiza solo al
+   * arrancar (de fondo, un fallo no importa).
+   */
+  private updateLocalYtDlp(): void {
+    this.safeYtDlpExec(['-U'], 60_000)
+      .then(() => log.info(`🔄 [YT-DLP] Actualizado (o ya estaba al día)`))
+      .catch((error) =>
+        log.warn(`⚠️ [YT-DLP] No se pudo actualizar:`, error instanceof Error ? error.message : error),
+      );
   }
 
   /**
@@ -185,12 +242,16 @@ export class MusicService {
     }
 
     return new Promise((resolve, reject) => {
+      let running: { kill(): unknown } | undefined;
       const timeout = setTimeout(() => {
+        // Sin esto seguía bajando de fondo mientras ya corría el plan B.
+        running?.kill();
         reject(new Error(`yt-dlp timeout después de ${timeoutMs}ms`));
       }, timeoutMs);
 
       try {
         const ytdlpProcess = this.ytdlp!.exec(args);
+        running = ytdlpProcess.ytDlpProcess;
         
         ytdlpProcess.on('close', (code) => {
           clearTimeout(timeout);
@@ -212,27 +273,19 @@ export class MusicService {
     });
   }
 
+  /**
+   * ¿Se puede usar yt-dlp ahora? No espera: si la última búsqueda falló y ya
+   * pasó un rato, dispara otra de fondo para los próximos pedidos.
+   */
   private async isYtDlpAvailable(): Promise<boolean> {
-    // Si ya sabemos el estado, devolverlo directamente
-    if (this.ytdlpAvailable !== undefined) {
-      return this.ytdlpAvailable;
+    if (
+      !this.ytdlpAvailable &&
+      this.ytdlp &&
+      Date.now() - this.ytdlpCheckedAt > MusicService.YTDLP_RECHECK_MS
+    ) {
+      this.checkYtDlpInBackground();
     }
-
-    // Si yt-dlp no está inicializado, no está disponible
-    if (!this.ytdlp) {
-      this.ytdlpAvailable = false;
-      return false;
-    }
-
-    try {
-      await this.safeYtDlpExec(['--version'], 5000);
-      this.ytdlpAvailable = true;
-      return true;
-    } catch (error) {
-      this.ytdlpAvailable = false;
-      log.warn(`⚠️ [YT-DLP] yt-dlp no responde:`, error instanceof Error ? error.message : error);
-      return false;
-    }
+    return this.ytdlpAvailable;
   }
 
   /**
@@ -867,7 +920,8 @@ export class MusicService {
         this.safeUnlink(rawPath);
         const msg = error instanceof Error ? error.message : String(error);
         log.error(`❌ [YTDL-CORE] Intento ${attempt} falló:`, msg);
-        if (/too many redirects|status code: 403|sign in to confirm/i.test(msg)) {
+        // Errores que se repiten igual en el segundo intento: no vale la pena esperar otra vez.
+        if (/too many redirects|status code: 403|sign in to confirm|could not prepare player/i.test(msg)) {
           break;
         }
       }
@@ -929,7 +983,7 @@ export class MusicService {
 
     try {
       log.info(`🔄 [VIDEO] Probando yt-dlp como fallback`);
-      await this.safeYtDlpExec(
+      await this.ytDlpDownload(
         [
           video.url,
           '-f', 'best[ext=mp4]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best',
@@ -1228,6 +1282,45 @@ export class MusicService {
   }
 
   /**
+   * Argumentos que yt-dlp necesita en cualquier descarga:
+   *  - ffmpeg: el empaquetado en node_modules. En un servidor sin ffmpeg
+   *    instalado yt-dlp baja el audio y después falla al convertirlo.
+   *  - Node como motor de JavaScript para resolver el reproductor de YouTube
+   *    (yt-dlp sólo busca deno por su cuenta).
+   */
+  private ytDlpBaseArgs(): string[] {
+    return ['--ffmpeg-location', ffmpegPath.path, '--js-runtimes', `node:${process.execPath}`];
+  }
+
+  /**
+   * Descarga con yt-dlp y reintenta una vez si YouTube contesta 403: pasa de
+   * a ratos con el mismo video y al pedirlo de nuevo sale.
+   */
+  private async ytDlpDownload(args: string[], timeoutMs: number): Promise<void> {
+    const all = [...args, ...this.ytDlpBaseArgs()];
+    try {
+      await this.safeYtDlpExec(all, timeoutMs);
+    } catch (error) {
+      if (!/HTTP Error 403/i.test(error instanceof Error ? error.message : String(error))) throw error;
+      log.warn(`⚠️ [YT-DLP] YouTube contestó 403, reintentando`);
+      await this.safeYtDlpExec(all, timeoutMs);
+    }
+  }
+
+  /** Borra lo que haya quedado de una descarga a medias (`base.webm`, `base.webm.part`…). */
+  private removeLeftovers(base: string): void {
+    const dir = path.dirname(base);
+    const prefix = `${path.basename(base)}.`;
+    try {
+      for (const name of fs.readdirSync(dir)) {
+        if (name.startsWith(prefix)) this.safeUnlink(path.join(dir, name));
+      }
+    } catch {
+      // la carpeta puede no existir: no hay nada que limpiar
+    }
+  }
+
+  /**
    * Descarga el audio con yt-dlp directo a `outputPath` como mp3 128K.
    *
    * Reemplaza al viejo `downloadWithYtDlp`, que devolvía un Buffer: leía el
@@ -1265,7 +1358,6 @@ export class MusicService {
       '--no-playlist',
       '--no-warnings',
       '--quiet',
-      '--user-agent', this.getRandomUserAgent(),
     ];
 
     let cookiesFile: string | null = null;
@@ -1284,11 +1376,14 @@ export class MusicService {
     }
 
     try {
-      await this.safeYtDlpExec(args, 120_000);
+      await this.ytDlpDownload(args, 120_000);
 
       if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
         throw new Error('yt-dlp no produjo un mp3 válido');
       }
+    } catch (error) {
+      this.removeLeftovers(base);
+      throw error;
     } finally {
       if (cookiesFile) this.safeUnlink(cookiesFile);
     }
