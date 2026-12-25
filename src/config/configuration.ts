@@ -115,6 +115,8 @@ export default () => ({
     uploadService: process.env.UPLOAD_SERVICE || 'catbox',
     litterboxExpiry: process.env.LITTERBOX_EXPIRY || '1h',
     youtubeCookiesPath: process.env.YOUTUBE_COOKIES_PATH,
+    // Vacío = el del sistema (PATH) o, si no hay, el que el bot baja a bin/.
+    ytdlpPath: process.env.YTDLP_PATH?.trim() || undefined,
     maxDurationMinutes: parseInt(process.env.MAX_SONG_DURATION || '8', 10),
     // Cupo de canciones/videos por hora (ventana móvil, ver MusicQuotaService).
     // MUSIC_PER_HOUR = invitados (o sin rol); MUSIC_PER_HOUR_REGISTERED = user.

@@ -9,6 +9,9 @@ context.json
 /dist
 /.cache
 
+# yt-dlp que baja el bot si no está instalado
+/bin
+
 # YouTube cookies (contiene información sensible)
 /auth_info/youtube-cookies.json
 
