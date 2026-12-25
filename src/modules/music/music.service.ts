@@ -872,13 +872,12 @@ export class MusicService {
 
     const outputPath = this.tempFilePath('music', username, 'mp3');
 
-    // yt-dlp primero: resuelve PoToken, baja SÓLO el audio y ya entrega un
-    // mp3 128K escrito en disco.
+    // yt-dlp primero: resuelve PoToken y baja SÓLO el audio.
     if (await this.isYtDlpAvailable()) {
       try {
         await this.downloadAudioWithYtDlp(video.url, outputPath);
         log.info(
-          `✅ [YT-DLP] Audio listo: ${this.fileSizeMb(outputPath)} MB (sin re-codificar)`,
+          `✅ [YT-DLP] Audio listo: ${this.fileSizeMb(outputPath)} MB`,
         );
         return { path: outputPath };
       } catch (error) {
@@ -1321,13 +1320,13 @@ export class MusicService {
   }
 
   /**
-   * Descarga el audio con yt-dlp directo a `outputPath` como mp3 128K.
+   * Baja el audio con yt-dlp y lo deja como mp3 128K en `outputPath`.
    *
-   * Reemplaza al viejo `downloadWithYtDlp`, que devolvía un Buffer: leía el
-   * mp3 entero con readFileSync y después `prepareAudioFile` se lo pasaba a
-   * ffmpeg para "convertirlo a mp3" — o sea, una re-codificación mp3→mp3 que
-   * gastaba CPU y degradaba el audio para terminar en el mismo formato. Acá
-   * yt-dlp ya escribe el archivo final y no se toca más.
+   * yt-dlp SÓLO descarga (con tope de tiempo) y la conversión la hace
+   * `transcodeToMp3`, sin tope, igual que en el camino de ytdl-core. Con
+   * `--extract-audio` el tope cubría las dos cosas: con la VM sin CPU ffmpeg
+   * tardó más de 2 min en una canción de 3:36, o sea que se habría cortado a
+   * la mitad para empezar todo de nuevo con ytdl-core.
    *
    * `-f bestaudio` baja SÓLO la pista de audio (yt-dlp sí resuelve el
    * PoToken, que es lo que obligaba a ytdl-core a usar el progresivo con
@@ -1344,17 +1343,12 @@ export class MusicService {
       throw new Error('yt-dlp no está disponible en el sistema');
     }
 
-    // yt-dlp le agrega la extensión del formato final al nombre de salida,
-    // así que se le pasa la ruta sin `.mp3` y él produce exactamente
-    // `outputPath`.
     const base = outputPath.replace(/\.mp3$/i, '');
+    const rawPath = `${base}.raw`;
     const args = [
       videoUrl,
       '-f', 'bestaudio/best',
-      '--extract-audio',
-      '--audio-format', 'mp3',
-      '--audio-quality', '128K',
-      '--output', `${base}.%(ext)s`,
+      '--output', rawPath,
       '--no-playlist',
       '--no-warnings',
       '--quiet',
@@ -1378,9 +1372,11 @@ export class MusicService {
     try {
       await this.ytDlpDownload(args, 120_000);
 
-      if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
-        throw new Error('yt-dlp no produjo un mp3 válido');
+      if (!fs.existsSync(rawPath) || fs.statSync(rawPath).size === 0) {
+        throw new Error('yt-dlp no produjo un archivo de audio');
       }
+      await this.transcodeToMp3(rawPath, outputPath);
+      this.safeUnlink(rawPath);
     } catch (error) {
       this.removeLeftovers(base);
       throw error;

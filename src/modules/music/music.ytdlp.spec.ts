@@ -37,6 +37,7 @@ type Internals = {
   ytdlpAvailable: boolean;
   ytdlpChecking: Promise<void> | null;
   downloadAudioWithYtDlp(url: string, out: string): Promise<void>;
+  transcodeToMp3(input: string, output: string): Promise<void>;
 };
 
 describe('MusicService — yt-dlp', () => {
@@ -101,10 +102,29 @@ describe('MusicService — yt-dlp', () => {
 
   describe('descarga', () => {
     const out = () => path.join(cwd, 'cancion.mp3');
-
-    it('le pasa ffmpeg y Node: sin eso baja el audio y falla al convertirlo', async () => {
+    const raw = () => path.join(cwd, 'cancion.raw');
+    const buildReady = async () => {
       const service = await build();
-      run = () => (fs.writeFileSync(out(), 'mp3'), null);
+      calls.length = 0;
+      const transcode = jest
+        .spyOn(service, 'transcodeToMp3')
+        .mockImplementation(async (_i, output) => fs.writeFileSync(output, 'mp3'));
+      return { service, transcode };
+    };
+
+    it('yt-dlp sólo descarga; la conversión va aparte, fuera de su tope de tiempo', async () => {
+      const { service, transcode } = await buildReady();
+      run = () => (fs.writeFileSync(raw(), 'webm'), null);
+      await service.downloadAudioWithYtDlp('https://youtu.be/x', out());
+      expect(calls[0].args).not.toContain('--extract-audio');
+      expect(transcode).toHaveBeenCalledWith(raw(), out());
+      expect(fs.existsSync(out())).toBe(true);
+      expect(fs.existsSync(raw())).toBe(false);
+    });
+
+    it('le pasa el ffmpeg empaquetado y Node', async () => {
+      const { service } = await buildReady();
+      run = () => (fs.writeFileSync(raw(), 'webm'), null);
       await service.downloadAudioWithYtDlp('https://youtu.be/x', out());
       const { args } = calls.at(-1)!;
       expect(fs.existsSync(args[args.indexOf('--ffmpeg-location') + 1])).toBe(true);
@@ -112,11 +132,10 @@ describe('MusicService — yt-dlp', () => {
     });
 
     it('reintenta una vez un 403', async () => {
-      const service = await build();
-      calls.length = 0;
+      const { service } = await buildReady();
       run = () => {
         if (calls.length === 1) return 'ERROR: unable to download video data: HTTP Error 403: Forbidden';
-        fs.writeFileSync(out(), 'mp3');
+        fs.writeFileSync(raw(), 'webm');
         return null;
       };
       await service.downloadAudioWithYtDlp('https://youtu.be/x', out());
@@ -124,8 +143,7 @@ describe('MusicService — yt-dlp', () => {
     });
 
     it('otro error no se reintenta y no deja archivos a medias', async () => {
-      const service = await build();
-      calls.length = 0;
+      const { service } = await buildReady();
       run = () => (fs.writeFileSync(path.join(cwd, 'cancion.webm.part'), 'x'), 'Video unavailable');
       await expect(service.downloadAudioWithYtDlp('https://youtu.be/x', out())).rejects.toThrow('Video unavailable');
       expect(calls).toHaveLength(1);
