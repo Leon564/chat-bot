@@ -199,11 +199,13 @@ describe('ChatService — memoria a largo plazo', () => {
   });
 
   it('RECUERDO_CAMBIO sobre un id mostrado reprograma recuerdo y seguimientos', async () => {
-    crearMock.mockResolvedValue(respuesta('Uh, al lunes entonces RECUERDO_CAMBIO(r1 | 2026-11-30)'));
-    expect(await service.chat('lo pasaron al lunes', 'Aria', 'Victoria', { memory: {} })).toBe('Uh, al lunes entonces');
-    expect(store.findOwned).toHaveBeenCalledWith('Victoria', 'm1');
-    expect(store.reschedule).toHaveBeenCalledWith('m1', '2026-11-30', undefined);
-    expect(followups.reschedule).toHaveBeenCalledWith(expect.objectContaining({ eventDate: '2026-11-30' }), expect.any(Date));
+    await conRelojFijo(async () => {
+      crearMock.mockResolvedValue(respuesta('Uh, al lunes entonces RECUERDO_CAMBIO(r1 | 2026-11-30)'));
+      expect(await service.chat('lo pasaron al lunes', 'Aria', 'Victoria', { memory: {} })).toBe('Uh, al lunes entonces');
+      expect(store.findOwned).toHaveBeenCalledWith('Victoria', 'm1');
+      expect(store.reschedule).toHaveBeenCalledWith('m1', '2026-11-30', undefined);
+      expect(followups.reschedule).toHaveBeenCalledWith(expect.objectContaining({ eventDate: '2026-11-30' }), expect.any(Date));
+    });
   });
 
   // Revisión final (Important 3): la fecha nueva se valida igual que al guardar.

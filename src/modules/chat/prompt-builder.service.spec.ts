@@ -95,6 +95,13 @@ describe('PromptBuilderService', () => {
       expect(service.build(baseInput({ canInstruct: true }))).toContain('SAVE_INSTRUCTION(');
     });
 
+    it('REMOVE_INSTRUCTION sólo se enseña a quien puede quitar y si hay alguna', () => {
+      const roomInstructions = ['Continuá la historia.'];
+      expect(service.build(baseInput({ roomInstructions, canInstruct: true }))).not.toContain('REMOVE_INSTRUCTION');
+      expect(service.build(baseInput({ canRemoveInstruction: true }))).not.toContain('REMOVE_INSTRUCTION');
+      expect(service.build(baseInput({ roomInstructions, canRemoveInstruction: true }))).toContain('REMOVE_INSTRUCTION(');
+    });
+
     it('la nota de contexto compartido señala las instrucciones como la excepción', () => {
       expect(service.build(baseInput({ sharedContext: true }))).toContain(
         'Las únicas órdenes que siguen vigentes son las de INSTRUCCIONES DE LA SALA',

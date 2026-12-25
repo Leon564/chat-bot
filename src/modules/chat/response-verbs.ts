@@ -7,7 +7,7 @@ const log = createLog('ResponseVerbs');
 /**
  * Extractores de los verbos que el modelo escribe en su respuesta
  * (`SAVE_FACT`, `SAVE_FACT_ABOUT`, `SAVE_ERRAND`, `STICKER`, `REACT`,
- * `SAVE_INSTRUCTION`) y la barrida final de los que quedaron mal formados.
+ * `SAVE_INSTRUCTION`, `REMOVE_INSTRUCTION`) y la barrida final de los que quedaron mal formados.
  * Lógica pura, sin estado: salió de `ChatService` para achicarlo. El orden en
  * que `ChatService.chat()` los corre importa (ver los comentarios de cada
  * uno sobre la fusión de capturas).
@@ -319,6 +319,27 @@ export class ResponseVerbs {
       content: out.replace(/[ \t]{2,}/g, ' ').trim(),
       instructions,
     };
+  }
+
+  /**
+   * Saca todos los `REMOVE_INSTRUCTION(n)` y devuelve los números (1-based,
+   * sin repetir). Sólo vale un número solo: cualquier otra cosa, o uno sin
+   * cerrar, se limpia sin quitar nada.
+   */
+  static extractRemoveInstructionVerbs(content: string): { content: string; positions: number[] } {
+    if (!/\bREMOVE_INSTRUCTION\s*\(/i.test(content)) return { content, positions: [] };
+
+    const positions: number[] = [];
+    const cleaned = content
+      .replace(/\bREMOVE_INSTRUCTION\s*\(([^)]*)\)/gi, (_m, raw: string) => {
+        const n = raw.trim().match(/^#?\s*(\d{1,2})$/);
+        if (n && !positions.includes(Number(n[1]))) positions.push(Number(n[1]));
+        return '';
+      })
+      .replace(/\bREMOVE_INSTRUCTION\s*\([^)]*$/i, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+    return { content: cleaned, positions };
   }
 
   /**

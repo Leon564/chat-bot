@@ -2597,6 +2597,18 @@ describe('instrucciones de sala (!instruccion / !instrucciones)', () => {
     expect(chat.chat.mock.calls[0][3]).toEqual(expect.objectContaining({ canInstruct: true }));
     expect(chat.chat.mock.calls[1][3]).toBeUndefined();
   });
+
+  it('sólo admin/superAdmin pueden quitar instrucciones hablando', async () => {
+    const { service, chat } = await buildBotService({ roomInstructions: dobles() });
+    for (const role of ['mod', 'admin', 'superAdmin']) {
+      await service['handleNewChatMessage']({ content: 'bot hola', authorUsername: role, authorRole: role } as ChatMessage);
+    }
+    expect(chat.chat.mock.calls.map((c: unknown[]) => (c[3] as { canRemoveInstruction?: boolean }).canRemoveInstruction)).toEqual([
+      undefined,
+      true,
+      true,
+    ]);
+  });
 });
 
 describe('instrucciones de sala con vencimiento', () => {

@@ -140,6 +140,17 @@ describe('RoomInstructionsService', () => {
     expect(await service.add('usá colores', 'leon', 'command')).toEqual({ ok: true, position: 1 });
   });
 
+  it('removeByText quita ésa de la memoria y de Mongo; false si ya no está', async () => {
+    const service = fresh();
+    await service.add('a', 'leon', 'command');
+    await service.add('b', 'leon', 'model');
+
+    expect(await service.removeByText('b')).toBe(true);
+    expect(await service.texts()).toEqual(['a']);
+    expect(await fresh().texts()).toEqual(['a']);
+    expect(await service.removeByText('b')).toBe(false);
+  });
+
   it('clear borra todas y devuelve cuántas había', async () => {
     const service = fresh();
     await service.add('a', 'leon', 'command');

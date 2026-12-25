@@ -233,6 +233,8 @@ export class ChatService {
       bbcodes?: readonly string[];
       /** Quien escribe es mod/admin: puede dejar instrucciones con SAVE_INSTRUCTION. */
       canInstruct?: boolean;
+      /** Quien escribe es admin/superAdmin: puede quitarlas con REMOVE_INSTRUCTION. */
+      canRemoveInstruction?: boolean;
       /** Se puede reaccionar al mensaje (REACT(emoji)). */
       reactions?: boolean;
       /**
@@ -306,6 +308,8 @@ export class ChatService {
     ]);
     const roomContext = ChatService.buildRoomContext(roomRows ?? [], username, botName);
     const canInstruct = options.canInstruct === true && !!this.roomInstructions;
+    const canRemoveInstruction =
+      options.canRemoveInstruction === true && !!this.roomInstructions && roomInstructions.length > 0;
 
     const systemPrompt = this.promptBuilder.build({
       botName, username, maxLength: maxResponseLength ?? 2000,
@@ -318,6 +322,7 @@ export class ChatService {
       bbcodes: options.bbcodes,
       ...(roomInstructions.length > 0 ? { roomInstructions } : {}),
       ...(canInstruct ? { canInstruct } : {}),
+      ...(canRemoveInstruction ? { canRemoveInstruction } : {}),
       ...(options.reactions ? { reactions: true } : {}),
       ...(memoryOn ? { memory: true } : {}),
     });
@@ -500,6 +505,33 @@ export class ChatService {
       const reactExtraction = ResponseVerbs.extractReactVerb(content);
       content = reactExtraction.content;
       const chosenReaction = options.reactions ? reactExtraction.emoji : null;
+
+      // REMOVE_INSTRUCTION(n): se limpia siempre, sólo vale de un admin. Va
+      // antes que SAVE_INSTRUCTION para que un reemplazo ("en vez de X, Y")
+      // entre aunque la lista esté llena.
+      const removeExtraction = ResponseVerbs.extractRemoveInstructionVerbs(content);
+      content = removeExtraction.content;
+      if (canRemoveInstruction && removeExtraction.positions.length > 0) {
+        let failed = false;
+        for (const n of removeExtraction.positions) {
+          // El número es el de la lista que el modelo vio en su prompt.
+          const text = roomInstructions[n - 1];
+          try {
+            if (!text) throw new Error('no existe ese número');
+            await this.roomInstructions!.removeByText(text);
+            log.info(`📌 ${username} quitó la instrucción de sala #${n}: "${text}"`);
+          } catch (err) {
+            failed = true;
+            this.logger.warn(`No se pudo quitar la instrucción #${n}: ${(err as Error)?.message}`);
+          }
+        }
+        // El modelo ya dijo "listo": si no se quitó, hay que aclararlo.
+        if (failed) {
+          content = `${content} (Ojo: no pude quitar esa instrucción. Mirá la lista con !instrucciones y sacala con !instruccion quitar <n>.)`.trim();
+        } else if (!content) {
+          content = ChatService.ACK_WITHOUT_TEXT;
+        }
+      }
 
       // SAVE_INSTRUCTION(texto) también sale antes que los SAVE_FACT (mismo
       // problema de fusión de capturas). Se limpia SIEMPRE, la diga quien la

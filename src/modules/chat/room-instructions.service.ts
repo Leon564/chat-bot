@@ -15,6 +15,9 @@ export const MAX_ROOM_INSTRUCTION_LENGTH = 300;
 /** Roles que pueden dar instrucciones en lenguaje natural (SAVE_INSTRUCTION). */
 export const INSTRUCTION_STAFF_ROLES: ReadonlySet<string> = new Set(['mod', 'admin', 'superAdmin']);
 
+/** Roles que pueden quitarlas, por comando o hablando (REMOVE_INSTRUCTION). */
+export const INSTRUCTION_REMOVE_ROLES: ReadonlySet<string> = new Set(['admin', 'superAdmin']);
+
 /** Vencimiento mínimo y máximo aceptado para una instrucción temporal. */
 export const MIN_INSTRUCTION_TTL_MS = 60_000;
 export const MAX_INSTRUCTION_TTL_MS = 30 * 24 * 60 * 60_000;
@@ -127,6 +130,17 @@ export class RoomInstructionsService {
     await this.model.deleteOne({ _id: target.id }).exec();
     list.splice(position - 1, 1);
     return { text: target.text, createdBy: target.createdBy, source: target.source, expiresAt: target.expiresAt };
+  }
+
+  /**
+   * Quita la que tenga exactamente ese texto (no hay duplicados). La usa
+   * REMOVE_INSTRUCTION en vez de la posición: mientras el modelo contesta la
+   * lista puede cambiar y el número que vio apuntaría a otra. Devuelve false
+   * si ya no estaba.
+   */
+  async removeByText(text: string): Promise<boolean> {
+    const position = (await this.live()).findIndex((i) => i.text === text) + 1;
+    return position > 0 && (await this.removeAt(position)) !== null;
   }
 
   /** Borra todas. Devuelve cuántas había. */
