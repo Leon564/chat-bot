@@ -21,7 +21,7 @@ import { BotOutputService } from './bot-output.service';
 import { BotCommandsService, formatRemaining } from './bot-commands.service';
 import { StickerCatalogService } from '../chat-socket/sticker-catalog.service';
 import { BbcodeSettingsService } from '../chat-socket/bbcode-settings.service';
-import { INSTRUCTION_STAFF_ROLES } from '../chat/room-instructions.service';
+import { INSTRUCTION_REMOVE_ROLES, INSTRUCTION_STAFF_ROLES } from '../chat/room-instructions.service';
 
 import { bbcodeToPlain } from '../../common/bbcode/bbcode';
 import { CrossContextSettingsService } from '../../common/settings/cross-context-settings.service';
@@ -392,6 +392,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
       ...(stickers ? { stickers } : {}),
       ...(bbcodes && bbcodes.length > 0 ? { bbcodes } : {}),
       ...(authorRole && INSTRUCTION_STAFF_ROLES.has(authorRole) ? { canInstruct: true } : {}),
+      ...(authorRole && INSTRUCTION_REMOVE_ROLES.has(authorRole) ? { canRemoveInstruction: true } : {}),
       // Reaccionar necesita el id del mensaje y el flag del admin.
       ...(msg._id && this.chatSocketService.reactionsEnabled ? { reactions: true } : {}),
       ...(memoryOn ? { memory: followUp ? { followUp: followUp.text } : {} } : {}),

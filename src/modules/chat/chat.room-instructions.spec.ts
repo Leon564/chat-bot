@@ -20,6 +20,7 @@ import { GraphIngestService } from '../graph/graph-ingest.service';
 import { CrossContextSettingsService } from '../../common/settings/cross-context-settings.service';
 import { ErrandService } from '../graph/errand.service';
 import { RoomInstructionsService } from './room-instructions.service';
+import { ResponseVerbs } from './response-verbs';
 
 const respuesta = (content: string) => ({
   choices: [{ message: { content } }],
@@ -58,11 +59,30 @@ describe('ChatService.extractInstructionVerbs', () => {
   });
 });
 
+describe('ResponseVerbs.extractRemoveInstructionVerbs', () => {
+  it('sin verbo devuelve el texto tal cual', () => {
+    expect(ResponseVerbs.extractRemoveInstructionVerbs('  hola  ')).toEqual({ content: '  hola  ', positions: [] });
+  });
+
+  it('saca los verbos y devuelve los números, sin repetir', () => {
+    expect(
+      ResponseVerbs.extractRemoveInstructionVerbs('Listo REMOVE_INSTRUCTION(8) y remove_instruction( #2 ) REMOVE_INSTRUCTION(8)'),
+    ).toEqual({ content: 'Listo y', positions: [8, 2] });
+  });
+
+  it.each(['REMOVE_INSTRUCTION(la historia)', 'REMOVE_INSTRUCTION()', 'REMOVE_INSTRUCTION(8'])(
+    '%s se limpia pero no quita nada',
+    (raw) => {
+      expect(ResponseVerbs.extractRemoveInstructionVerbs(`ok ${raw}`)).toEqual({ content: 'ok', positions: [] });
+    },
+  );
+});
+
 describe('ChatService — instrucciones de sala', () => {
   let service: ChatService;
   let builder: { build: jest.Mock };
   let context: { getForUser: jest.Mock; getShared: jest.Mock; save: jest.Mock };
-  let rooms: { texts: jest.Mock; add: jest.Mock };
+  let rooms: { texts: jest.Mock; add: jest.Mock; removeByText: jest.Mock };
 
   beforeEach(async () => {
     crearMock.mockReset();
@@ -75,6 +95,7 @@ describe('ChatService — instrucciones de sala', () => {
     rooms = {
       texts: jest.fn().mockResolvedValue(['Respondé con colores.']),
       add: jest.fn().mockResolvedValue({ ok: true, position: 2 }),
+      removeByText: jest.fn().mockResolvedValue(true),
     };
     const configValues: Record<string, unknown> = {
       'bot.useMemory': false,
@@ -160,6 +181,60 @@ describe('ChatService — instrucciones de sala', () => {
     const out = await service.chat('de ahora en adelante usá emojis', 'Aria', 'leon', { canInstruct: true });
 
     expect(out).toContain('no pude dejarlo fijo');
+  });
+
+  describe('quitar hablando (REMOVE_INSTRUCTION)', () => {
+    const admin = { canInstruct: true, canRemoveInstruction: true };
+
+    beforeEach(() => rooms.texts.mockResolvedValue(['Respondé con colores.', 'Continuá la historia.']));
+
+    it('admin: quita la que el modelo vio con ese número y limpia el texto', async () => {
+      crearMock.mockResolvedValue(respuesta('Dale, corto la historia. REMOVE_INSTRUCTION(2)'));
+      const out = await service.chat('ya no sigas con la historia', 'Aria', 'leon', admin);
+
+      expect(builder.build.mock.calls[0][0].canRemoveInstruction).toBe(true);
+      expect(rooms.removeByText).toHaveBeenCalledTimes(1);
+      expect(rooms.removeByText).toHaveBeenCalledWith('Continuá la historia.');
+      expect(out).toBe('Dale, corto la historia.');
+      expect(context.save.mock.calls[0][0].answer).toBe('Dale, corto la historia.');
+    });
+
+    it('un mod (sólo canInstruct) no puede quitar, igual que con el comando', async () => {
+      crearMock.mockResolvedValue(respuesta('Ok REMOVE_INSTRUCTION(2)'));
+      const out = await service.chat('ya no sigas', 'Aria', 'mod', { canInstruct: true });
+
+      expect(builder.build.mock.calls[0][0].canRemoveInstruction).toBeUndefined();
+      expect(rooms.removeByText).not.toHaveBeenCalled();
+      expect(out).toBe('Ok');
+    });
+
+    it('sin instrucciones vigentes no se le enseña el verbo', async () => {
+      rooms.texts.mockResolvedValue([]);
+      crearMock.mockResolvedValue(respuesta('hola'));
+      await service.chat('hola', 'Aria', 'leon', admin);
+      expect(builder.build.mock.calls[0][0].canRemoveInstruction).toBeUndefined();
+    });
+
+    it('número inexistente o fallo al borrar: lo dice en vez de dar por hecho', async () => {
+      crearMock.mockResolvedValue(respuesta('Listo REMOVE_INSTRUCTION(9)'));
+      expect(await service.chat('basta', 'Aria', 'leon', admin)).toContain('no pude quitar');
+      expect(rooms.removeByText).not.toHaveBeenCalled();
+
+      rooms.removeByText.mockRejectedValue(new Error('mongo'));
+      crearMock.mockResolvedValue(respuesta('Listo REMOVE_INSTRUCTION(2)'));
+      expect(await service.chat('basta', 'Aria', 'leon', admin)).toContain('no pude quitar');
+    });
+
+    it('sólo el verbo: contesta el acuse en vez de quedarse callado', async () => {
+      crearMock.mockResolvedValue(respuesta('REMOVE_INSTRUCTION(2)'));
+      expect(await service.chat('basta', 'Aria', 'leon', admin)).toBe('Listo 👍');
+    });
+
+    it('reemplazo: quita antes de agregar (si no, con la lista llena no entra)', async () => {
+      crearMock.mockResolvedValue(respuesta('Va SAVE_INSTRUCTION(Usá azul.) REMOVE_INSTRUCTION(1)'));
+      await service.chat('en vez de colores usá azul', 'Aria', 'leon', admin);
+      expect(rooms.removeByText.mock.invocationCallOrder[0]).toBeLessThan(rooms.add.mock.invocationCallOrder[0]);
+    });
   });
 });
 

@@ -74,6 +74,11 @@ export interface PromptInput {
    */
   canInstruct?: boolean;
   /**
+   * Quien escribe es admin/superAdmin: con instrucciones vigentes, se le
+   * enseña al modelo REMOVE_INSTRUCTION(n) para quitarlas.
+   */
+  canRemoveInstruction?: boolean;
+  /**
    * Las reacciones están encendidas y el mensaje tiene id: se le enseña al
    * modelo REACT(emoji).
    */
@@ -168,6 +173,9 @@ export class PromptBuilderService {
       sections.push(this.blockRoomInstructions(input.roomInstructions));
     }
     if (input.canInstruct) sections.push(this.blockSaveInstruction(input));
+    if (input.canRemoveInstruction && input.roomInstructions && input.roomInstructions.length > 0) {
+      sections.push(this.blockRemoveInstruction(input));
+    }
     if (input.memory) sections.push(this.blockMemory(input));
     if (input.reactions) sections.push(this.blockReactions(input));
     if (input.sharedContext) sections.push(this.blockSharedContext(input));
@@ -404,6 +412,15 @@ ${items}
 - Ejemplo: "bot de ahora en adelante respondele a todos con texto de colores" → "¡Hecho! 🌈 SAVE_INSTRUCTION(Respondé a todos usando texto de colores.)"
 - NO lo uses para pedidos de un solo turno ("contame un chiste", "respondeme en inglés esto") ni para gustos personales.
 - Confirmá en tu respuesta, con una frase corta, que lo vas a hacer siempre.`;
+  }
+
+  private blockRemoveInstruction(input: PromptInput): string {
+    return `QUITAR INSTRUCCIONES (${input.username} es admin):
+- Si ${input.username} te pide que dejes de hacer algo que viene de una de las INSTRUCCIONES DE LA SALA ("ya no sigas con…", "dejá de…", "basta de…", "no hagas más…"), agregá al final de tu respuesta REMOVE_INSTRUCTION(n), con el número que tiene en esa lista. Es la ÚNICA forma de que se quite: si no lo escribís, sigue vigente.
+- Ejemplo, si la 3 dice que cuentes chistes: "bot ya no cuentes más chistes" → "Dale, se acabaron los chistes. REMOVE_INSTRUCTION(3)"
+- La instrucción que quitás ya no la apliques en esta misma respuesta.
+- Quitá sólo la que te pide. Si no está claro cuál es, preguntale y no quites ninguna. Si lo que pide no está en la lista, no uses el verbo.
+- Si se queja o pregunta por qué hacés algo que está en la lista, decile que es una instrucción de la sala y ofrecele quitarla.`;
   }
 
   /**
