@@ -1,5 +1,12 @@
 import { ResponseVerbs } from './response-verbs';
 
+describe('ResponseVerbs.extractFactsAboutFromResponse', () => {
+  it('acepta el sujeto etiquetado y guarda el nombre pelado', () => {
+    const { facts } = ResponseVerbs.extractFactsAboutFromResponse('ok SAVE_FACT_ABOUT(<@Alejandro 7>, likes, Berserk)');
+    expect(facts).toEqual([{ subject: 'Alejandro 7', relation: 'likes', object: 'Berserk' }]);
+  });
+});
+
 describe('ResponseVerbs.stripModelLeaks', () => {
   it('el caso de prod: <img> + "wait no BBCode only." al principio', () => {
     const raw =

@@ -200,6 +200,15 @@ describe('PromptBuilderService', () => {
       expect(lista).not.toContain('Nico');
     });
 
+    it('la regla de menciones va en la parte fija, sin nombres reales, y sólo en la charla', () => {
+      const salida = service.build(baseInput({ mentions: true }));
+      const bloque = salida.slice(salida.indexOf('MENCIONES:'), salida.indexOf('MENCIONES:') + 700);
+      expect(bloque).toContain('<@nombre>');
+      expect(bloque).not.toContain('Nico');
+      expect(salida.indexOf('MENCIONES:')).toBeLessThan(salida.indexOf('AHORA TE ESCRIBE'));
+      expect(service.build(baseInput())).not.toContain('MENCIONES:');
+    });
+
     it('sin el bloque MUSIC, la línea de música sale una sola vez, en la parte variable', () => {
       const salida = service.build(baseInput({ blocks: ['PERSONA', 'TEMPORAL'] }));
       expect(salida.match(/Sí podés pasar canciones/g)).toHaveLength(1);

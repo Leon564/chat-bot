@@ -148,7 +148,7 @@ export class ChatService {
             content:
               `Nadie te habló directamente: estás leyendo la charla de arriba como uno más del chat. ` +
               `Si tenés algo corto, natural y con onda para aportar al ÚLTIMO tema (un comentario, un chiste, un dato, una opinión), ` +
-              `escribilo en una o dos frases, sin saludar, sin presentarte y sin ofrecer ayuda; podés nombrar a alguien. ` +
+              `escribilo en una o dos frases, sin saludar, sin presentarte y sin ofrecer ayuda; si nombrás a alguien del chat, escribilo como <@nombre>, completo y exacto. ` +
               `No repitas algo que ya dijiste (lo marcado "(vos)"). No uses tokens {{...}}, verbos SAVE_... ni STICKER(...). ` +
               `Si no tenés nada que valga la pena, respondé exactamente: ${ChatService.PROACTIVE_PASS}`,
           },
@@ -320,6 +320,7 @@ export class ChatService {
       sharedContext: sharedContext && context.some((pair) => pair.user !== username),
       stickers: stickerOffer,
       bbcodes: options.bbcodes,
+      mentions: true,
       ...(roomInstructions.length > 0 ? { roomInstructions } : {}),
       ...(canInstruct ? { canInstruct } : {}),
       ...(canRemoveInstruction ? { canRemoveInstruction } : {}),
