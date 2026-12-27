@@ -83,6 +83,8 @@ export interface PromptInput {
    * modelo REACT(emoji).
    */
   reactions?: boolean;
+  /** Respuesta de charla: se le enseña a etiquetar con <@nombre> a quien nombre. */
+  mentions?: boolean;
   /**
    * Quien escribe es registrado y la memoria a largo plazo está encendida: se
    * le enseñan los verbos RECUERDO / RECUERDO_CAMBIO / RECUERDO_CERRADO.
@@ -149,6 +151,7 @@ export class PromptBuilderService {
     if (input.blocks.includes('PERSONA')) sections.push(this.blockPersona(fixed));
     if (input.bbcodes && input.bbcodes.length > 0) sections.push(this.blockBbcode(input.bbcodes));
     sections.push(this.closingLine(fixed));
+    if (input.mentions) sections.push(this.blockMentions(fixed));
 
     // 2. Fijo, según los bloques que eligió el router.
     if (input.blocks.includes('MUSIC')) sections.push(this.blockMusic(fixed));
@@ -538,6 +541,18 @@ NO uses SAVE_FACT para charla genérica ni para datos que no sean gustos.${third
 - Hablá de anime, manga o manhwa solo si ${input.username} lo saca o de verdad viene al caso.
 - No preguntes qué anime o manga está viendo o leyendo, ni cierres cada mensaje con una pregunta: preguntá solo si hace falta.
 - Lo que sepas de sus gustos usalo solo si viene al caso; no lo saques de la nada.`;
+  }
+
+  /**
+   * Cómo nombrar a terceros. Fijo (sin nombres reales) para no romper el
+   * caché de prefijo. `tagMentions` completa las que el modelo se olvide.
+   */
+  private blockMentions(input: PromptInput): string {
+    return `MENCIONES:
+- Cuando en tu respuesta le hables o te refieras a otra persona del chat, escribí su nombre como <@nombre>, copiado completo y exacto como aparece en la sala (con espacios y números). Ej.: "le aclaro a <@nombre>: es así". Así le llega el aviso.
+- Una sola vez por persona en cada mensaje, y solo a gente del chat (no a personajes, autores ni artistas).
+- A ${input.username} no lo menciones: su nombre ya se agrega solo al principio.
+- Dentro de los verbos SAVE_... y de los tokens {{...}} va el nombre solo, sin <@ >. Si te piden una broma o un recado secreto, no menciones a la persona.`;
   }
 
   /**

@@ -24,6 +24,8 @@ import { BbcodeSettingsService } from '../chat-socket/bbcode-settings.service';
 import { INSTRUCTION_REMOVE_ROLES, INSTRUCTION_STAFF_ROLES } from '../chat/room-instructions.service';
 
 import { bbcodeToPlain } from '../../common/bbcode/bbcode';
+import { mentionsToPlain, tagMentions } from '../../common/mentions/mentions';
+import { IntentRouterService } from '../chat/intent-router.service';
 import { CrossContextSettingsService } from '../../common/settings/cross-context-settings.service';
 import { VideoSettingsService } from '../../common/settings/video-settings.service';
 import { ErrandService } from '../graph/errand.service';
@@ -409,7 +411,8 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
       stopTyping();
     }
     const { text: afterSticker, sticker } = this.takeStickerToken(rawResponse);
-    const { text: response, reaction } = this.takeReactToken(afterSticker);
+    const { text: untagged, reaction } = this.takeReactToken(afterSticker);
+    const response = await this.tagPeople(untagged, content, authorUsername, botUsername);
     if (!response && !sticker && !reaction) return;
 
     // La reacción va primero: es instantánea y no compite con el texto.
@@ -439,6 +442,30 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     // SÓLO se marcan esas — marcar de más significa no volver a ofrecer algo
     // bueno; marcar de menos significa repetirse.
     void this.markCollaborativeRecommendations(authorUsername, response).catch(() => {});
+  }
+
+  // ─── Menciones ────────────────────────────────────────────────────────────
+
+  /** Cuánto hacia atrás se busca a quién puede estar nombrando la respuesta. */
+  private static readonly MENTION_LOOKBACK = { messages: 100, minutes: 60 };
+
+  /**
+   * Etiqueta con `<@nombre>` a la gente de la sala que la respuesta nombra. En
+   * un pedido de recado o broma el nombre suelto se deja como está: etiquetarlo
+   * le avisaría al destinatario antes de la entrega. Si el log falla, la
+   * respuesta sale igual.
+   */
+  private async tagPeople(text: string, request: string, author: string, botName: string): Promise<string> {
+    if (!text) return text;
+    const { messages, minutes } = BotService.MENTION_LOOKBACK;
+    let people: string[] = [];
+    try {
+      people = ((await this.loggingService.getRecent?.(messages, minutes)) ?? []).map((r) => r.user);
+    } catch (err) {
+      this.logger.warn(`No se pudo leer la sala para las menciones: ${(err as Error)?.message}`);
+    }
+    const plainRequest = request.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    return tagMentions(text, { people, author, botName, bare: !IntentRouterService.ERRAND_RE.test(plainRequest) });
   }
 
   // ─── Stickers ──────────────────────────────────────────────────────────────
@@ -1491,7 +1518,8 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     const rows = await this.loggingService.getRecent(20, 15).catch(() => []);
     if (!ProactiveService.isLively(rows, botUsername)) return;
     this.proactive.markAttempt();
-    const text = await this.chatService.chatProactive(botUsername, rows).catch(() => '');
+    const raw = await this.chatService.chatProactive(botUsername, rows).catch(() => '');
+    const text = tagMentions(raw, { people: rows.map((r) => r.user), botName: botUsername, bare: true });
     if (!text) {
       log.info('🤐 Comentario espontáneo: el modelo pasó');
       return;
@@ -1511,7 +1539,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
    * Fire-and-forget: un fallo de Mongo no puede afectar la respuesta.
    */
   private logOwnMessage(botUsername: string, text: string, toUser?: string): void {
-    const clean = bbcodeToPlain(BotService.stripIntentTokens(text ?? ''), 'hide').trim();
+    const clean = mentionsToPlain(bbcodeToPlain(BotService.stripIntentTokens(text ?? ''), 'hide')).trim();
     if (!clean || !botUsername) return;
     const line = toUser ? `@${toUser} ${clean}` : clean;
     void Promise.resolve(this.loggingService.saveLog?.(botUsername, line)).catch(() => {});

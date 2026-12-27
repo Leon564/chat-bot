@@ -454,7 +454,8 @@ export class ResponseVerbs {
     let mergedCapture = false;
 
     while ((match = regex.exec(content)) !== null) {
-      const subject = match[1].trim();
+      // El modelo etiqueta a la gente con <@nombre>; el grafo guarda el nombre pelado.
+      const subject = match[1].trim().replace(/^<@([^>]+)>$/, '$1').trim();
       const relation = match[2].trim().toLowerCase();
       const object = match[3].trim();
 

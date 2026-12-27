@@ -2964,6 +2964,41 @@ describe('el bot como uno más del chat', () => {
     expect(logging.saveLog).toHaveBeenCalledWith('Aria', '@kei Berserk, sin dudas');
   });
 
+  it('etiqueta a otra persona de la sala que nombra en la respuesta, y el log guarda su nombre', async () => {
+    const { service, sent, logging } = await buildBotService({
+      chat: { chat: jest.fn().mockResolvedValue('Buen plan. Le aclaro a lyna: BG es chico-chica') },
+      logging: { getRecent: jest.fn().mockResolvedValue(charlaViva) },
+    });
+
+    await service['handleNewChatMessage']({ content: 'bot saldré el finde', authorUsername: 'kei' } as any);
+    await dejarCorrer();
+
+    expect(sent).toEqual(['<@kei> Buen plan. Le aclaro a <@lyna>: BG es chico-chica']);
+    expect(logging.saveLog).toHaveBeenCalledWith('Aria', '@kei Buen plan. Le aclaro a @lyna: BG es chico-chica');
+  });
+
+  it('en un pedido de broma no etiqueta a la víctima', async () => {
+    const { service, sent } = await buildBotService({
+      chat: { chat: jest.fn().mockResolvedValue('Jaja dale, ya verá lyna') },
+      logging: { getRecent: jest.fn().mockResolvedValue(charlaViva) },
+    });
+
+    await service['handleNewChatMessage']({ content: 'bot hacele una broma a lyna', authorUsername: 'kei' } as any);
+
+    expect(sent).toEqual(['<@kei> Jaja dale, ya verá lyna']);
+  });
+
+  it('si falla el log de la sala, la respuesta sale igual', async () => {
+    const { service, sent } = await buildBotService({
+      chat: { chat: jest.fn().mockResolvedValue('hola') },
+      logging: { getRecent: jest.fn().mockRejectedValue(new Error('caído')) },
+    });
+
+    await service['handleNewChatMessage']({ content: 'bot hola', authorUsername: 'kei' } as any);
+
+    expect(sent).toEqual(['<@kei> hola']);
+  });
+
   it('sin que lo nombren, con la charla viva y el dado a favor, comenta sin mención', async () => {
     const proactive = { shouldTry: jest.fn().mockReturnValue(true), markAttempt: jest.fn() };
     const chatProactive = jest.fn().mockResolvedValue('esa escena me rompió también 😭');
