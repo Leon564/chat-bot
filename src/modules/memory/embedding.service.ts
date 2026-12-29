@@ -115,7 +115,11 @@ export class EmbeddingService {
         timeout: EXTERNAL_TIMEOUT_MS,
         maxRetries: 0,
       });
-      const res = await this.client.embeddings.create({ model, input: texts });
+      const res = await this.client.embeddings.create(
+        { model, input: texts },
+        // El `timeout` del SDK sólo cubre hasta las cabeceras; esto, todo.
+        { signal: AbortSignal.timeout(EXTERNAL_TIMEOUT_MS) },
+      );
       void this.usage
         ?.record({
           kind: 'embedding',

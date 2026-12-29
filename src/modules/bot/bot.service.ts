@@ -24,6 +24,9 @@ import { BbcodeSettingsService } from '../chat-socket/bbcode-settings.service';
 import { INSTRUCTION_REMOVE_ROLES, INSTRUCTION_STAFF_ROLES } from '../chat/room-instructions.service';
 
 import { bbcodeToPlain } from '../../common/bbcode/bbcode';
+import { normalizeMessageText } from '../chat-socket/reply-context';
+import { ModelUnavailableError } from '../chat/model-call';
+import { ModelNotices, PendingReply } from './model-notices';
 import { mentionsToPlain, tagMentions } from '../../common/mentions/mentions';
 import { IntentRouterService } from '../chat/intent-router.service';
 import { CrossContextSettingsService } from '../../common/settings/cross-context-settings.service';
@@ -54,11 +57,37 @@ interface SearchingNotice {
  */
 const RATE_LIMITED_MESSAGE = '⏳ Estás mandando mensajes muy seguido. Esperá un poco antes de volver a escribirme.';
 
+/**
+ * Avisos cuando el modelo está lento o caído (ver `ModelNotices`). Fijos: no se
+ * le puede pedir al modelo que los redacte. Los dos primeros son generales, para
+ * todos los pendientes de la sala.
+ */
+const SLOW_MODEL_MESSAGE =
+  '⏳ Estoy tardando más de lo normal y ahora mismo no puedo responder. Contesto los mensajes pendientes lo más pronto posible.';
+const EXPIRED_MODEL_MESSAGE =
+  '😕 No pude contestar los mensajes pendientes por problemas en el servicio. Prueben de nuevo más tarde.';
+const FAILED_MODEL_MESSAGE =
+  'No puedo responder en este momento por problemas en el servicio 😕 Probá de nuevo más tarde.';
+
+/**
+ * Conversación a la que pertenecen los avisos. El bot sólo escucha el canal
+ * público; si algún día atiende privados, cada uno necesita su propia clave.
+ */
+const PUBLIC_ROOM = 'public';
+
+/** Cómo atar una respuesta que llega tarde al mensaje que la pidió. */
+interface LateReply {
+  replyToId?: string;
+  /** Cita para cuando el chat tiene los reply apagados. */
+  quote: string;
+}
+
 @Injectable()
 export class BotService implements OnModuleInit, OnModuleDestroy {
   /** Cada cuánto se revisan los recordatorios vencidos. */
   static readonly REMINDER_TICK_MS = 30_000;
   private reminderTimer: NodeJS.Timeout | null = null;
+  private readonly modelNotices = new ModelNotices();
 
   private readonly logger = new Logger(BotService.name);
 
@@ -100,6 +129,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleDestroy() {
+    this.modelNotices.clear();
     if (this.reminderTimer) clearInterval(this.reminderTimer);
     this.reminderTimer = null;
   }
@@ -402,14 +432,21 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     // "<bot> está escribiendo…" mientras el modelo piensa. El `?.` es por los
     // dobles de los tests, que no traen el método.
     const stopTyping = this.chatSocketService.startTyping?.() ?? (() => {});
+    const pending = this.modelNotices.start(PUBLIC_ROOM, this.slowNoticeMs(), () => this.sendBotMessage(SLOW_MODEL_MESSAGE));
     let rawResponse: string;
     try {
       rawResponse = Object.keys(chatOptions).length > 0
         ? await this.chatService.chat(modelText, botUsername, authorUsername, chatOptions)
         : await this.chatService.chat(modelText, botUsername, authorUsername);
+    } catch (err) {
+      if (!(err instanceof ModelUnavailableError)) throw err;
+      this.announceModelFailure(err, authorUsername, pending);
+      return;
     } finally {
       stopTyping();
+      pending.done();
     }
+    const late = pending.slow ? this.lateReplyTo(msg) : undefined;
     const { text: afterSticker, sticker } = this.takeStickerToken(rawResponse);
     const { text: untagged, reaction } = this.takeReactToken(afterSticker);
     const response = await this.tagPeople(untagged, content, authorUsername, botUsername);
@@ -427,7 +464,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     // manda y un sticker encima sería ruido.
     const withSticker = sticker && !/\{\{/.test(response);
     const outgoing = withSticker ? `${response} :${sticker.code}:`.trim() : response;
-    if (outgoing) await this.handleChatResponse(outgoing, authorUsername, authorRole);
+    if (outgoing) await this.handleChatResponse(outgoing, authorUsername, authorRole, late);
     if (!response.includes('{{resumen}}')) {
       this.logOwnMessage(botUsername, withSticker ? `${response} [sticker: ${sticker.name}]` : response, authorUsername);
     }
@@ -442,6 +479,45 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     // SÓLO se marcan esas — marcar de más significa no volver a ofrecer algo
     // bueno; marcar de menos significa repetirse.
     void this.markCollaborativeRecommendations(authorUsername, response).catch(() => {});
+  }
+
+  // ─── Modelo lento o caído ─────────────────────────────────────────────────
+
+  private slowNoticeMs(): number {
+    const configured = Number(this.configService.get('openai.deadlines.chatNotice'));
+    return configured > 0 ? configured : 20_000;
+  }
+
+  /**
+   * El modelo no contestó. Si el mensaje ya estaba demorado, el aviso es el
+   * general de la sala; si falló de entrada, a la persona. Ninguno pasa por
+   * `logOwnMessage`: el modelo los leería después como charla suya.
+   */
+  private announceModelFailure(err: ModelUnavailableError, authorUsername: string, pending: PendingReply): void {
+    if (pending.slow || err.reason === 'timeout') {
+      if (this.modelNotices.claimRoomFailure(PUBLIC_ROOM)) this.sendBotMessage(EXPIRED_MODEL_MESSAGE);
+    } else if (this.modelNotices.claimUserFailure(authorUsername)) {
+      this.sendBotMessage(`<@${authorUsername}> ${FAILED_MODEL_MESSAGE}`);
+    }
+  }
+
+  /**
+   * Una respuesta demorada sale como reply al mensaje original. Con los reply
+   * apagados el backend sólo antepondría otra mención, así que se cita el texto
+   * (sin spoilers ni menciones, que volverían a notificar).
+   */
+  private lateReplyTo(msg: ChatMessage): LateReply {
+    if (msg._id && this.chatSocketService.repliesEnabled) return { replyToId: msg._id, quote: '' };
+    const text = normalizeMessageText(
+      bbcodeToPlain(this.stickerCatalog.describeContent(msg.content, msg.type), 'hide'),
+    ).replace(/@/g, '');
+    const excerpt = text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text;
+    return { quote: excerpt ? `(sobre «${excerpt}») ` : '' };
+  }
+
+  /** Primer mensaje de una respuesta: mención y, si llegó tarde, a qué contesta. */
+  private sendReply(authorUsername: string, text: string, late?: LateReply): void {
+    this.sendBotMessage(`<@${authorUsername}> ${late?.quote ?? ''}${text}`, late?.replyToId);
   }
 
   // ─── Menciones ────────────────────────────────────────────────────────────
@@ -1035,7 +1111,8 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
   /**
    * Manda el aviso de "buscando…" SIN frenar el pedido: el pipeline arranca
    * enseguida y, en paralelo, el modelo redacta el aviso con la voz del bot.
-   * Si el modelo tarda más de `SEARCHING_LINE_TIMEOUT_MS` o no dice nada,
+   * Si el modelo tarda más de `SEARCHING_LINE_TIMEOUT_MS` (al mismo tiempo
+   * `ChatService` cancela la petición) o no dice nada,
    * sale el texto fijo de siempre.
    *
    * `finish()` se llama apenas termina el pedido (bien o mal): si el aviso
@@ -1206,11 +1283,16 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
 
   // ─── Chat / GPT response ───────────────────────────────────────────────────
 
-  private async handleChatResponse(response: string, authorUsername: string, authorRole?: string): Promise<void> {
+  private async handleChatResponse(
+    response: string,
+    authorUsername: string,
+    authorRole?: string,
+    late?: LateReply,
+  ): Promise<void> {
     const responseDelay = this.configService.get<number>('bot.responseDelay') || 1000;
 
     if (response.includes('{{resumen}}')) {
-      await this.handleSummaryRequest(response, authorUsername);
+      await this.handleSummaryRequest(response, authorUsername, undefined, late);
       return;
     }
 
@@ -1227,7 +1309,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
         .filter((q) => q.length >= 2);
       const confirmText = response.replace(musicRe, '').replace(/\s{2,}/g, ' ').trim();
       if (confirmText) {
-        this.sendBotMessage(`<@${authorUsername}> ${confirmText}`);
+        this.sendReply(authorUsername, confirmText, late);
         await this.utilsService.sleep(responseDelay);
       }
       for (const query of queries) {
@@ -1254,7 +1336,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
         results.push(await this.resolveAniListRequest(token[1], token[2], authorUsername));
       }
       if (confirmText && results.some((r) => r.found)) {
-        this.sendBotMessage(`<@${authorUsername}> ${confirmText}`);
+        this.sendReply(authorUsername, confirmText, late);
         await this.utilsService.sleep(responseDelay);
       }
       for (const result of results) {
@@ -1267,17 +1349,17 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     if (response.includes('{{usuarios_online}}')) {
       const confirmText = response.replace('{{usuarios_online}}', '').trim();
       if (confirmText) {
-        this.sendBotMessage(`<@${authorUsername}> ${confirmText}`);
+        this.sendReply(authorUsername, confirmText, late);
         await this.utilsService.sleep(responseDelay);
       }
       await this.handleOnlineUsersRequest(authorUsername);
       return;
     }
 
-    const parts = this.splitForChat(response, `<@${authorUsername}> `.length);
+    const parts = this.splitForChat(response, `<@${authorUsername}> ${late?.quote ?? ''}`.length);
     for (let i = 0; i < parts.length; i++) {
-      const text = i === 0 ? `<@${authorUsername}> ${parts[i]}` : parts[i];
-      this.sendBotMessage(text);
+      if (i === 0) this.sendReply(authorUsername, parts[i], late);
+      else this.sendBotMessage(parts[i]);
       if (i < parts.length - 1) await this.utilsService.sleep(responseDelay);
     }
   }
@@ -1335,6 +1417,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     response: string,
     authorUsername: string,
     period?: { since: Date; label: string },
+    late?: LateReply,
   ): Promise<void> {
     // Los de período tienen su propio cooldown y NO mueven la marca del
     // resumen normal ("desde el anterior").
@@ -1347,7 +1430,7 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
 
     const confirmationMessage = response.replace('{{resumen}}', '').trim();
     if (confirmationMessage) {
-      this.sendBotMessage(`<@${authorUsername}> ${confirmationMessage}`);
+      this.sendReply(authorUsername, confirmationMessage, late);
     }
 
     const responseDelay = this.configService.get<number>('bot.responseDelay') || 1000;
@@ -1411,8 +1494,8 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
   // ─── Helpers ───────────────────────────────────────────────────────────────
 
   /** Ver `BotOutputService.sendBotMessage`. */
-  private sendBotMessage(text: string): void {
-    this.output.sendBotMessage(text);
+  private sendBotMessage(text: string, replyToId?: string): void {
+    this.output.sendBotMessage(text, replyToId);
   }
 
   /** Ver `BotOutputService.sendBotMessageAndAwaitId`. */

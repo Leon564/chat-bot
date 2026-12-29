@@ -78,6 +78,8 @@ export class ChatSocketService implements OnModuleInit, OnModuleDestroy {
   private recentMessages = new Map<string, { authorUsername: string; content: string; type?: string }>();
   /** `settings.reactionsEnabled`: llega en el `init` y en vivo con `reactionsState`. */
   private reactionsOn = false;
+  /** `settings.repliesEnabled`: en el `init` y en vivo con `repliesState`. */
+  private repliesOn = false;
 
   constructor(
     private readonly configService: ConfigService,
@@ -211,9 +213,10 @@ export class ChatSocketService implements OnModuleInit, OnModuleDestroy {
     // `stickers` son los activos del set activo; `allStickers` no se usa (trae
     // también los privados y los borrados, que el bot no debe ofrecer).
     type StickerPayload = { stickers?: CatalogSticker[]; stickerCategories?: CatalogCategory[] };
-    this.socket.on('init', (data: StickerPayload & { theme?: { disabledBbcodes?: unknown; reactionsEnabled?: unknown } }) => {
+    this.socket.on('init', (data: StickerPayload & { theme?: { disabledBbcodes?: unknown; reactionsEnabled?: unknown; repliesEnabled?: unknown } }) => {
       this.stickerCatalog.update(data?.stickers, data?.stickerCategories);
       this.reactionsOn = data?.theme?.reactionsEnabled === true;
+      this.repliesOn = data?.theme?.repliesEnabled === true;
       // BBCodes apagados por el admin: vienen en el theme del `init` y en vivo
       // con `bbcodesState` (ver docs/bbcode-contexto.md).
       this.bbcodeSettings?.update(data?.theme?.disabledBbcodes);
@@ -223,6 +226,9 @@ export class ChatSocketService implements OnModuleInit, OnModuleDestroy {
     });
     this.socket.on('reactionsState', (data: { enabled?: unknown }) => {
       this.reactionsOn = data?.enabled === true;
+    });
+    this.socket.on('repliesState', (data: { enabled?: unknown }) => {
+      this.repliesOn = data?.enabled === true;
     });
     this.socket.on('messageReactionUpdated', (data: { messageId?: string; reactions?: { emoji: string; usernames: string[] }[] }) => {
       if (!data?.messageId || !Array.isArray(data.reactions)) return;
@@ -324,13 +330,13 @@ export class ChatSocketService implements OnModuleInit, OnModuleDestroy {
     return { author: known?.authorUsername ?? replyTo.authorUsername, content };
   }
 
-  /** Send a text message to the chat */
-  sendMessage(content: string): void {
+  /** Send a text message to the chat (`replyToId`: como respuesta a ese mensaje) */
+  sendMessage(content: string, replyToId?: string): void {
     if (!this.socket?.connected) {
       this.logger.warn('Cannot send message — not connected');
       return;
     }
-    this.socket.emit('sendMessage', { content, type: 'text' });
+    this.socket.emit('sendMessage', { content, type: 'text', ...(replyToId ? { replyToId } : {}) });
   }
 
   /**
@@ -384,6 +390,11 @@ export class ChatSocketService implements OnModuleInit, OnModuleDestroy {
       clearTimeout(cap);
     };
     return stop;
+  }
+
+  /** Si el admin tiene las respuestas (reply) encendidas. */
+  get repliesEnabled(): boolean {
+    return this.repliesOn;
   }
 
   /** Si el admin tiene las reacciones encendidas. */

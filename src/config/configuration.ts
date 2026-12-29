@@ -18,6 +18,10 @@ function parseFloatEnv(raw: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+/** Plazo en ms con piso de 500: un 0 cancelaría todo al instante. */
+const deadlineEnv = (value: string | undefined, fallback: number): number =>
+  Math.max(500, parseIntEnv(value, fallback));
+
 export default () => ({
   // Sin `port`: el bot arranca con `createApplicationContext` y no expone HTTP.
 
@@ -28,10 +32,26 @@ export default () => ({
     // `gpt-3.5-turbo`, un modelo obsoleto.
     baseURL: process.env.OPENAI_BASE_URL || 'https://api.deepseek.com',
     model: process.env.OPENAI_MODEL || 'deepseek-flash',
-    // Sin esto el SDK espera hasta 10 min por respuesta y reintenta 2 veces:
-    // con el proveedor lento, quien le habló al bot se quedaba sin nada.
-    timeoutMs: Math.max(1000, parseIntEnv(process.env.OPENAI_TIMEOUT_MS, 30_000)),
+    // Reintentos cortos (0,5 s) ante red, 429 o 5xx en la charla, el resumen y
+    // las traducciones. Las frases sueltas no reintentan: tienen texto fijo.
     maxRetries: Math.max(0, parseIntEnv(process.env.OPENAI_MAX_RETRIES, 1)),
+    // Plazo TOTAL de cada tipo de llamada, en ms (ver chat/model-call.ts). Al
+    // vencer se cancela la petición y sale el texto de respaldo.
+    deadlines: {
+      // Charla: a los 20 s un aviso general (la petición sigue viva) y a los
+      // 5 min se abandona.
+      chatNotice: deadlineEnv(process.env.MODEL_CHAT_NOTICE_MS, 20_000),
+      chat: deadlineEnv(process.env.MODEL_CHAT_DEADLINE_MS, 5 * 60_000),
+      // Frase que acompaña una canción/video ya listos, o el aviso de fallo.
+      musicLine: deadlineEnv(process.env.MODEL_MUSIC_LINE_MS, 4000),
+      searchingLine: deadlineEnv(process.env.MODEL_SEARCHING_LINE_MS, 1500),
+      // Recados, seguimientos de la memoria y !quesabes.
+      shortLine: deadlineEnv(process.env.MODEL_SHORT_LINE_MS, 6000),
+      translate: deadlineEnv(process.env.MODEL_TRANSLATE_MS, 15_000),
+      summary: deadlineEnv(process.env.MODEL_SUMMARY_MS, 45_000),
+      // Comentario espontáneo: más tarde ya no viene a cuento.
+      proactive: deadlineEnv(process.env.MODEL_PROACTIVE_MS, 20_000),
+    },
   },
 
   // Bot Configuration

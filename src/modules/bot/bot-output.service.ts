@@ -40,9 +40,11 @@ export class BotOutputService {
   }
 
   /** Send a bot message prefixed with the configured color code if provided */
-  sendBotMessage(text: string): void {
+  sendBotMessage(text: string, replyToId?: string): void {
     const content = this.prepareOutgoing(text);
-    if (content) this.chatSocketService.sendMessage(content);
+    if (!content) return;
+    if (replyToId) this.chatSocketService.sendMessage(content, replyToId);
+    else this.chatSocketService.sendMessage(content);
   }
 
   /** Same as sendBotMessage but resolves with the server-assigned message _id */

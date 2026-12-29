@@ -198,10 +198,9 @@ describe('ChatService — instrumentación de tokens', () => {
   it('no registra nada cuando la llamada al modelo falla', async () => {
     crearMock.mockRejectedValue(new Error('502'));
 
-    const salida = await service.chat('hola', 'Aria', 'Nico');
+    await expect(service.chat('hola', 'Aria', 'Nico')).rejects.toMatchObject({ reason: 'service' });
     await dejarCorrer();
 
-    expect(salida).toContain('error');
     expect(usage.record).not.toHaveBeenCalled();
   });
 
@@ -532,7 +531,7 @@ describe('ChatService — instrumentación de tokens', () => {
 
     expect(router.isSimpleGreeting).toHaveBeenCalledWith('hey bot');
     expect(crearMock).toHaveBeenCalledWith(
-      expect.objectContaining({ temperature: 0.3, max_tokens: 50 }),
+      expect.objectContaining({ temperature: 0.3, max_tokens: 50 }), expect.anything()
     );
   });
 
@@ -544,6 +543,7 @@ describe('ChatService — instrumentación de tokens', () => {
 
     expect(crearMock).toHaveBeenCalledWith(
       expect.objectContaining({ temperature: 0.7 }),
+      expect.anything(),
     );
   });
 
@@ -1726,14 +1726,12 @@ describe('ChatService — instrumentación de tokens', () => {
       expect(out).not.toContain('SAVE_');
     });
 
-    it('si el modelo directamente no dijo nada, se sigue devolviendo vacío (no se inventa una respuesta)', async () => {
+    it('si el modelo directamente no dijo nada, es un fallo del servicio y no un silencio', async () => {
       crossEnabled = true;
       mockCompletion('   ');
 
-      // Sólo se sustituye cuando la LIMPIEZA se llevó texto real. Si el
-      // modelo no dijo nada, no hay ninguna promesa que rescatar y el
-      // dispatcher tiene que poder seguir cortando en `if (!response)`.
-      expect(await service.chat('bot, algo', 'aria', 'leon')).toBe('');
+      await expect(service.chat('bot, algo', 'aria', 'leon')).rejects.toMatchObject({ reason: 'service' });
+      expect(context.save).not.toHaveBeenCalled();
     });
 
     // ─── Re-revisión (2.3) — el acuse disparaba de más ─────────────────────
