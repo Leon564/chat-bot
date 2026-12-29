@@ -37,7 +37,7 @@ describe('EmbeddingService', () => {
     const { service, local, create, usage } = build();
     const out = await service.embed(['hola'], 'query');
     expect(out).toEqual({ model: 'ext:text-embedding-3-small', vectors: [[1, 0]] });
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ model: 'text-embedding-3-small', input: ['hola'] }));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ model: 'text-embedding-3-small', input: ['hola'] }), expect.anything());
     expect(local.embed).not.toHaveBeenCalled();
     expect(service.currentSource()).toBe('external');
     expect(usage.record).toHaveBeenCalledWith(
